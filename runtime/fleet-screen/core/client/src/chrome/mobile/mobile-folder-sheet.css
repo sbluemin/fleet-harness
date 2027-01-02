@@ -1,0 +1,8 @@
+/* 폴더 고르기 시트: 스크롤 목록과 아래 단추 줄을 헤어라인으로 구분한다. */
+:root[data-view-mode="mobile"] .mobile-folder-sheet .mobile-sheet-body {
+  padding-bottom: 12px;
+}
+
+:root[data-view-mode="mobile"] .mobile-folder-sheet .mobile-sheet-foot {
+  border-top: 1px solid var(--m-hairline);
+}

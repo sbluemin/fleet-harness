@@ -27,7 +27,7 @@ import { openMobileSubScreen } from "./mobile-subscreen-store.js";
 import { MobileSettingsHostContext } from "../../../../../features/settings/client/mobile-host.js";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 import { MobileTopBar } from "./mobile-top-bar.js";
-import { MobileBarActiveContext } from "./mobile-bar-context.js";
+import { MobileBandsContext, MobileBarActiveContext } from "./mobile-bar-context.js";
 import { installMobileBackBridge } from "./mobile-back.js";
 import {
   MOBILE_EDGE_GUARD_PX,
@@ -187,6 +187,15 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     docEl.toggleAttribute("data-mobile-settings-open", isSettings);
     return () => { docEl.removeAttribute("data-mobile-settings-open"); };
   }, [path]);
+
+  // 하단 탭과 입력창이 모두 없는 화면에서는 토스트가 그만큼 내려온다(`--m-toast-bottom`). 바닥에 검색칸이 있으면 그 위에 선다.
+  const toastFoot = path === "/settings" || destination.kind === "search" || destination.kind === "attention" ? "dock"
+    : destination.kind === "archive" || destination.kind === "info" ? "edge" : null;
+  useLayoutEffect(() => {
+    if (toastFoot === null) return;
+    document.documentElement.setAttribute("data-mobile-toast-foot", toastFoot);
+    return () => document.documentElement.removeAttribute("data-mobile-toast-foot");
+  }, [toastFoot]);
 
   // 뒤로가 마지막 가드에 닿으면 — 설정에서는 원위치(`/objectives` + 저장된 쿼리)로, 열린 Objective이나 홈이 아닌 목적지 루트이면 대화 목록(홈)으로 돌아간다(S-51 3).
   // 대화 목록이 루트다(4): 앱이면 false를 돌려 앱 기본(Console 목록)에 맡기고, 브라우저는 가드 두 칸을 넘어 이전 페이지로 간다.
@@ -423,9 +432,9 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
         <div ref={headRef} className="mobile-frame-head" data-bar-surface={bar?.surface}>
           <MobileTopBar />
           {/* 연결·상태 띠는 상단 막대 바로 아래에 선다(S-34). */}
-          {bands}
+          {bar?.ownBands ? null : bands}
         </div>
-        <MobileFoldWidth.Provider value={listWidth}>{children}</MobileFoldWidth.Provider>
+        <MobileBandsContext.Provider value={bar?.ownBands ? bands : null}><MobileFoldWidth.Provider value={listWidth}>{children}</MobileFoldWidth.Provider></MobileBandsContext.Provider>
         <MobileRequestBanner
           atConversation={path === "/objectives" && (destination.kind === "home" || destination.kind === "info")}
         />

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { FailureNotice } from "../../../../../features/execution/client/components/failure-notice.js";
 
@@ -15,6 +15,7 @@ import { MobileSheet } from "./mobile-sheet.js";
 import { pushMobileSheet, setMobileListTheater } from "./mobile-store.js";
 import { showMobileToast } from "./mobile-toast.js";
 import "./mobile-home.css";
+import "./mobile-folder-sheet.css";
 
 /** 그 사령관의 머신에서 폴더를 골라 작전 구역으로 더한다. */
 export function openAddTheaterSheet(commodoreId: string, t: ReturnType<typeof useT>, onAdded?: () => void): void {
@@ -119,13 +120,6 @@ export function MobileFolderSheet({
     const all = listing?.entries ?? [];
     return needle === "" ? all : all.filter((entry) => entry.name.toLowerCase().includes(needle));
   }, [listing, query]);
-  const crumbs = useMemo(() => (listing ? breadcrumbs(listing) : []), [listing]);
-  // 경로 칩 띠는 폰 폭보다 길어지기 쉽다 — 지금 폴더(마지막 칩)가 늘 보이게, 경로가 바뀔 때마다(열기·위로·칩·들어가기) 띠를 끝으로 민다.
-  const crumbsRef = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const strip = crumbsRef.current;
-    if (strip) strip.scrollLeft = strip.scrollWidth;
-  }, [crumbs]);
   const roots = listing?.roots ?? [];
   const path = listing?.path ?? null;
   const targetPath = picked ?? path;
@@ -134,6 +128,7 @@ export function MobileFolderSheet({
   return (
     <MobileSheet
       full
+      className="mobile-folder-sheet"
       focusInputOnTouch={false}
       title={t("mobile.sheet.folder.title")}
       onClose={onClose}
@@ -174,11 +169,6 @@ export function MobileFolderSheet({
           {roots.map((root) => <button type="button" key={root} className="mobile-pill-secondary" disabled={loading} onClick={() => void load(root)}>{root.replace(/[\\/]+$/, "") || root}</button>)}
         </div>
       ) : null}
-      <nav ref={crumbsRef} className="mobile-folder-crumbs is-path" aria-label={t("chrome.directoryBrowser.path")}>
-        {crumbs.map((crumb, index) => (
-          <button type="button" key={crumb.path} className={`mobile-folder-crumb${index === crumbs.length - 1 ? " is-current" : ""}`} disabled={index === crumbs.length - 1 || loading} onClick={() => void load(crumb.path)}>{crumb.label}</button>
-        ))}
-      </nav>
       <div className="mobile-folder-tools">
         <div className="mobile-folder-filter-wrap">
           <input className="mobile-field" value={query} placeholder={t("mobile.sheet.folder.filter")} aria-label={t("chrome.directoryBrowser.filterAria")} spellCheck={false} autoComplete="off" onChange={(event) => setQuery(event.target.value)} />
@@ -216,20 +206,4 @@ export function MobileFolderSheet({
       <p className="mobile-secnote">{t("chrome.directoryBrowser.trustNotice")}</p>
     </MobileSheet>
   );
-}
-
-function breadcrumbs(listing: TheaterFolderListResponse): { label: string; path: string }[] {
-  const windows = listing.roots.some((root) => /^[A-Za-z]:\\$/.test(root)) || /^[A-Za-z]:\\/.test(listing.path);
-  if (!windows) {
-    const segments = [{ label: "/", path: "/" }];
-    let accumulated = "";
-    for (const part of listing.path.split("/").filter(Boolean)) { accumulated += `/${part}`; segments.push({ label: part, path: accumulated }); }
-    return segments;
-  }
-  const match = /^([A-Za-z]:)\\?/.exec(listing.path);
-  const drive = match ? `${match[1]}\\` : (listing.roots[0] ?? "C:\\");
-  const segments = [{ label: drive, path: drive }];
-  let accumulated = drive.replace(/\\$/, "");
-  for (const part of listing.path.slice(drive.length).split("\\").filter(Boolean)) { accumulated += `\\${part}`; segments.push({ label: part, path: accumulated }); }
-  return segments;
 }

@@ -480,7 +480,7 @@ export const ComposerImageEditor = forwardRef<ComposerImageEditorHandle, Compose
         ) : null}
         {edited ? <button type="button" className="fc-composer-editor__tool is-text" disabled={locked} onClick={onRevert}>{t("composer.attach.revert")}</button> : null}
         <button type="button" className="fc-composer-editor__tool is-save" disabled={locked || !dirty} onClick={save}>{saving ? t("composer.attach.saving") : t("composer.attach.save")}</button>
-        <button type="button" className="fc-composer-editor__tool" aria-label={t("composer.attach.exitEdit")} title={t("composer.attach.exitEdit")} disabled={saving} onClick={onExit}><CloseGlyph /></button>
+        <button type="button" className="fc-composer-editor__tool is-exit" aria-label={t("composer.attach.exitEdit")} title={t("composer.attach.exitEdit")} disabled={saving} onClick={onExit}><CloseGlyph /></button>
       </div>
       {notice ? <p className="fc-composer-editor__notice" role="status">{notice}</p> : null}
     </div>

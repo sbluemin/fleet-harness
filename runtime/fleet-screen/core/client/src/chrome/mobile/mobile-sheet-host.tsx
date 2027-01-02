@@ -214,7 +214,7 @@ export function CommodoreRowActions({ commodoreId, label, alias, onClose }: { re
   return (
     <MobileSheet title={label} onClose={onClose}>
       <button type="button" className="mobile-sheet-row" onClick={openSettings}>
-        <span className="mobile-sheet-row-glyph"><MobileIcon name="spark" /></span>
+        <span className="mobile-sheet-row-glyph"><MobileIcon name="gear" /></span>
         <span className="mobile-sheet-row-copy"><strong>{t("mobile.commodore.settings")}</strong></span>
       </button>
       <button type="button" className="mobile-sheet-row" onClick={openAppearance}>

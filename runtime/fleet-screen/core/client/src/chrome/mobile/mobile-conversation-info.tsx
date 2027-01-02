@@ -17,7 +17,6 @@ import { MobileIcon } from "./mobile-icons.js";
 import { isMobileReducedMotion } from "./mobile-motion.js";
 import { objectiveRecordHarnessLabel } from "./mobile-objective-label.js";
 import { closeMobileConversationInfo } from "./mobile-objective-url.js";
-import { mobileObjectiveMenuItems } from "./mobile-objective-menu.js";
 import { conversationTabId, pushMobileSheet, setMobileDestination, useMobileDestination, useMobileObjectiveMenu } from "./mobile-store.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import "./mobile-conversation.css";
@@ -147,6 +146,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
   const rowValues = useObjectiveMobileRowValues(objectiveRecord.id, locale);
   const statusWord = conversationStateWord(conversation.face, t);
 
+  // 이름 변경·보관은 정보 탭이 맡는다 — ⋮ 에는 본문이 끼운 항목만 둔다.
   useClaimMobileBar({
     variant: "centered",
     title: objectiveRecord.title,
@@ -156,11 +156,13 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     round: true,
     surface: "glass",
     onBack: closeMobileConversationInfo,
-    menu: {
-      label: t("mobile.bar.objectiveRecordMenu"),
-      caption: objectiveRecord.title,
-      items: mobileObjectiveMenuItems({ objectiveRecord, bodyItems, t, onArchive }),
-    },
+    ...(bodyItems.length > 0 ? {
+      menu: {
+        label: t("mobile.bar.objectiveRecordMenu"),
+        caption: objectiveRecord.title,
+        items: bodyItems,
+      },
+    } : {}),
   });
 
   const screenRef = useRef<HTMLElement | null>(null);

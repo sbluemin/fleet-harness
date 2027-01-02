@@ -13,6 +13,8 @@
  * 가드의 옛 URL을 잠깐이라도 읽으면 화면이 깜박인다.
  */
 
+import { closeTopBackLayer } from "./mobile-back.js";
+
 const GUARD = "fleetMobileGuard";
 
 type HistoryState = Record<string, unknown> | null;
@@ -36,7 +38,11 @@ function onPop(event: PopStateEvent): void {
   event.stopImmediatePropagation();
   swallowNext += 1;
   // 되돌아온 뒤에 동작해야 한다 — 되돌리기 전에 시트가 history를 쌓으면 앞 항목이 지워진다.
-  afterSwallow = () => handler?.();
+  // 앱의 하드웨어 뒤로와 같은 우선순위로, 등록된 겹침·상세 층을 먼저 닫는다.
+  afterSwallow = () => {
+    if (closeTopBackLayer()) return;
+    handler?.();
+  };
   window.history.go(1);
 }
 

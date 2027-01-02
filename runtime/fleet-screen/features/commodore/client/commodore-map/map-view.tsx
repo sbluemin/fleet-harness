@@ -1724,7 +1724,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                   >?</button>
                   {helpOpen ? (
                     <div id={helpId} className="commodore-map-help-popover" role="region" aria-label={t("commodore.map.legend.title")}>
-                      {rendererKind === "webgl" ? <p className="commodore-map-help-hint">{t("commodore.map.hint")}</p> : null}
+                      {rendererKind === "webgl" ? <p className="commodore-map-help-hint">{t(mobilePanel ? "commodore.map.hintMobile" : "commodore.map.hint")}</p> : null}
                       <ul>
                         {[
                           { sw: "is-entry", text: t("commodore.map.legend.entry") },

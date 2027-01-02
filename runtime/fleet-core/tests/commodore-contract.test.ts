@@ -26,7 +26,7 @@ import { z } from "zod";
 
 import { commodoreActive, createCommodoreRoutes, type CommodoreRouteHooks } from "../features/commodore/host/routes.js";
 import { commodoreTranscriptEntrySchema } from "../features/commodore/host/schemas/types.js";
-import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
+import { commodoreLastMessage, previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { createConsoleResidentAgentHost, type ConsoleResidentAgentHost as AgentHost, type ConsoleResidentOptions as AgentSessionOptions } from "../features/execution/host/agent/console-resident.js";
 import type { AgyProcessSpawner } from "@fleet-console/agent-runtime/antigravity";
 import type { ClaudeMessage, ClaudeSdk } from "@fleet-console/agent-runtime/claude";
@@ -6683,4 +6683,15 @@ it("strips inline Markdown syntax from Commodore sidebar previews while preservi
     from: "person",
     text: "[[report:o1]] 이게 왜 노출돼?",
   });
+
+  // 표는 미리보기에서 빠지고, 표뿐인 답은 칸의 글로 남는다. 구분 줄이 없는 세로줄은 표가 아니다. 이미 정리된 줄에 다시 적용해도 같다.
+  const table = "| 항목 | 이전 |\n|---|---:|\n| 첫 화면 | **1.8초** |";
+  for (const [raw, plain] of [
+    [`비어 있어요.\n\n${table}\n\n끝이에요.`, "비어 있어요. 끝이에요."],
+    [table, "항목, 이전, 첫 화면, 1.8초"],
+    ["cat a | grep b\n`x | y` 중 하나", "cat a | grep b x | y 중 하나"],
+  ] as const) {
+    expect(previewPlainText(raw)).toBe(plain);
+    expect(previewPlainText(plain)).toBe(plain);
+  }
 });

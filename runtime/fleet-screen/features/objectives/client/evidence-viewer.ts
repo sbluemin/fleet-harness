@@ -71,7 +71,7 @@ function resultItems(objective: Objective, language: ConsoleLocale, mediaUrl: Me
     const downloadUrl = mediaUrl(src);
     const { name, bytes, capturedAt, width, height } = result;
     const common = {
-      id, groupLabel, title: result.label ?? name, badge: t("objectives.results.title"), bytes, capturedAt, downloadUrl, downloadName: name,
+      id, groupLabel, title: result.label ?? name, badge: result.mediaType === "text/plain" ? fileExtBadge(name) : t("objectives.results.title"), bytes, capturedAt, downloadUrl, downloadName: name,
       ...(result.note ? { note: result.note } : {}),
       subtitle: [result.label && name, bytesLabel(bytes), width && height && `${width}×${height}`, absolute(capturedAt, language)].filter(Boolean).join(" · "),
     };

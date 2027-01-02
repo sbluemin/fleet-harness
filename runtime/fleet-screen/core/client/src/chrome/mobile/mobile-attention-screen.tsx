@@ -11,7 +11,7 @@ import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
 import { commodoreSectionLabel, selectMobileCommodore } from "../../../../../features/commodore/client/commodore-list.js";
 import { loadCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../../../features/commodore/client/commodore-state.js";
-import { useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
+import { focusAdmiralAsk, useAdmiralSettled } from "../../../../../features/admiral/client/admiral-state.js";
 import { myTurnItems, type MyTurnSource } from "../../../../../features/objectives/client/my-turn.js";
 import { readTurnSource } from "../../../../../features/objectives/client/turn-source.js";
 import { liveObjectiveEntityState, objectiveEntityBadge } from "../../../../../features/objectives/client/objective-status-chip.js";
@@ -40,8 +40,8 @@ import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { attentionMovesFirst, entryIconOf } from "./mobile-destinations.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
+import { openMobileHome } from "./mobile-shortcut-sheet.js";
 import {
-  consumeMobileReturnDestination,
   getMobileDestination,
   openMobilePluginDestination,
   setMobileDestination,
@@ -94,6 +94,9 @@ type FleetTurnSource = MyTurnSource & { readonly server: ServerStore };
 const NO_IDS: ReadonlySet<string> = new Set();
 const finishedRevisionOf = (server: ServerStore): number => finishedObjectivesRevision(server);
 
+/** 항목을 열었다 ‹로 돌아올 때 고른 탭과 검색어를 이어 가고, 목록을 닫을 때 비운다. */
+let savedAttentionState: { filter: FilterTab; query: string } = { filter: "turn", query: "" };
+
 /**
  * S-35 「확인 필요 / 결정」 전체 화면 — 0.31.0 목록 문법 위에 #4021 거르기(결정 · 진행 중 · 완료 · 전체)와
  * 검색, 사령관 질문 바로 답하기(#4011)를 결합한다.
@@ -111,8 +114,10 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const admiralSnap = useAdmiralSettled();
   const idleArrivals = useEachMachine(subscribeIdleArrival, getIdleArrivalIds);
 
-  const [filter, setFilter] = useState<FilterTab>("turn");
-  const [query, setQuery] = useState("");
+  const [filter, setFilterState] = useState<FilterTab>(() => savedAttentionState.filter);
+  const [query, setQueryState] = useState(() => savedAttentionState.query);
+  const setFilter = (next: FilterTab) => { savedAttentionState = { ...savedAttentionState, filter: next }; setFilterState(next); };
+  const setQuery = (next: string) => { savedAttentionState = { ...savedAttentionState, query: next }; setQueryState(next); };
 
   useEffect(() => {
     for (const { server, item: owner } of owners) {
@@ -139,8 +144,11 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const turnItems = useMemo(() => myTurnItems(sources), [sources]);
 
   const handleBack = () => {
-    const returnTo = consumeMobileReturnDestination();
-    setMobileDestination(returnTo ?? { kind: "home" });
+    savedAttentionState = { filter: "turn", query: "" };
+    const current = getMobileDestination();
+    const from = current.kind === "attention" ? current.from : undefined;
+    if (from) setMobileDestination(from);
+    else openMobileHome();
   };
   const backRef = useRef(handleBack);
   backRef.current = handleBack;
@@ -153,9 +161,6 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
     ? { variant: "centered", title: t("mobile.home.attention"), leading: "menu", round: true }
     : { variant: "centered", title: t("mobile.home.attention"), leading: "back", round: true, onBack: handleBack });
   useEffect(() => (embedded ? undefined : pushBackLayer(() => backRef.current())), [embedded]);
-  useEffect(() => () => {
-    if (!embedded && getMobileDestination().kind !== "attention") setMobileReturnDestination(null);
-  }, [embedded]);
 
   const ownerNames = useMemo(
     () => new Map(owners.map(({ item: owner }) => [owner.commodoreId, commodoreSectionLabel(owner, t("sidebar.commodore.fallback"))])),
@@ -167,8 +172,12 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
   const needle = query.trim().toLocaleLowerCase();
   const matches = (...parts: string[]) => !needle || parts.join(" ").toLocaleLowerCase().includes(needle);
 
+  const rememberReturn = () => {
+    if (!embedded) setMobileReturnDestination(getMobileDestination());
+  };
+
   const openCommodoreAsk = (commodoreId: string, askId?: string) => {
-    setMobileReturnDestination(null);
+    rememberReturn();
     selectMobileCommodore(commodoreId);
     setMobileDestination({
       kind: "plugin",
@@ -178,8 +187,14 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
     navigateConsoleRoute("/objectives");
   };
 
+  const openAdmiralAsk = (delegationId: string, askId: string) => {
+    rememberReturn();
+    setMobileDestination({ kind: "admiral" });
+    focusAdmiralAsk(delegationId, askId);
+  };
+
   const openGoal = (objectiveId: string, theaterId: string | undefined, server: ServerStore | null) => {
-    setMobileReturnDestination(null);
+    rememberReturn();
     openObjectiveOnPhone(objectiveId, theaterId, server);
   };
 
@@ -298,7 +313,9 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                     className="mobile-group-row is-two"
                     onClick={() => (
                       item.kind === "ask"
-                        ? openCommodoreAsk(item.commodoreId, item.ask.id)
+                        ? (item.ask.admiralDelegationId
+                          ? openAdmiralAsk(item.ask.admiralDelegationId, item.ask.id)
+                          : openCommodoreAsk(item.commodoreId, item.ask.id))
                         : openGoal(item.objective.id, item.objective.theaterId, serverOf(item.commodoreId))
                     )}
                   >
@@ -323,7 +340,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                         data-press="r1"
                         className="mobile-group-row is-two"
                         onClick={() => {
-                          setMobileReturnDestination(null);
+                          rememberReturn();
                           setMobileDestination({ kind: "home" });
                           navigateConsoleRoute("/objectives");
                           focusObjective(row.objectiveRecord.id);
@@ -350,7 +367,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                         data-press="r1"
                         className="mobile-group-row is-two"
                         onClick={() => {
-                          setMobileReturnDestination(null);
+                          rememberReturn();
                           openApprovalList();
                         }}
                       >
@@ -366,7 +383,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
                         data-press="r1"
                         className="mobile-group-row is-two"
                         onClick={() => {
-                          setMobileReturnDestination(null);
+                          rememberReturn();
                           if (attentionMovesFirst(bindings, row.entryId)) {
                             openMobilePluginDestination(row.entryId, getViewedTheaterId(), getViewedCommodoreId());
                             navigateConsoleRoute("/objectives");

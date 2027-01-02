@@ -7,7 +7,7 @@ import type { ObjectiveRuntimeState } from "../../../../../features/execution/sh
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { ObjectiveGeometry, ObjectiveRecord } from "../../integration/types.js";
 import { commodoreSectionLabel, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
-import { useObjectiveMobileRowValues } from "../../../../../features/objectives/client/mobile.js";
+import { objectiveMemberRole, useObjectiveMobileRowValues } from "../../../../../features/objectives/client/mobile.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MOBILE_MOTION_MS, isMobileReducedMotion } from "./mobile-motion.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
@@ -136,7 +136,7 @@ export function MobileSessionView({ objectiveRecord, language, active, runtimeSt
     language,
   }), [active, mobileObjective, geometry, bodyOwner, effectiveRuntimeState, language]);
 
-  const title = bodyOwner.title;
+  const title = (bodyObjective ? objectiveMemberRole(bodyOwner.id) : null) ?? bodyOwner.title;
   const locale = useConsoleLocale();
   const commodores = useCommodoreList();
   const ownerRow = commodores.find((row) => row.commodoreId === objectiveRecord.commodoreId);
@@ -169,17 +169,17 @@ export function MobileSessionView({ objectiveRecord, language, active, runtimeSt
   const minisKey = conversation.minis.map((entry) => `${entry.objectiveRecord.id}:${entry.mark}`).join(",");
   const mode = modeLabel(conversation.executionMode, locale);
   const portraitLabel = summaryParts
-    ? `${t("mobile.conv.infoAria", { title: bodyOwner.title })} · ${summaryParts}`
-    : t("mobile.conv.infoAria", { title: bodyOwner.title });
+    ? `${t("mobile.conv.infoAria", { title })} · ${summaryParts}`
+    : t("mobile.conv.infoAria", { title });
   useClaimMobileBar(covered ? null : pillTakeover ? {
     variant: "conversation",
-    title: bodyOwner.title,
+    title,
     objectiveMode: conversation.executionMode,
     leading: "back",
     // 본문이 pill 을 바꾼 동안(전언 대화 화면) ‹ 는 그 화면부터 닫고, 원장(구성원·지휘관)을 보는 동안에는 그룹 대화로 돌아간다.
     onBack: () => { if (!closeTopBackLayer()) stepBack(); },
     pill: {
-      key: `${bodyOwner.id}\u0001${bodyOwner.title}\u0001${conversation.face}\u0001${minisKey}\u0001${subtitleParts}\u0001${hasUnreadCrew ? 1 : 0}\u0001${pillTakeover.key}`,
+      key: `${bodyOwner.id}\u0001${title}\u0001${conversation.face}\u0001${minisKey}\u0001${subtitleParts}\u0001${hasUnreadCrew ? 1 : 0}\u0001${pillTakeover.key}`,
       label: t("commanderTab.aria"),
       onPress: openCommanders,
       takeover: pillTakeover,
@@ -187,7 +187,7 @@ export function MobileSessionView({ objectiveRecord, language, active, runtimeSt
         <>
           <span className="mobile-conv-pill-av"><ConversationAvatar conversation={conversation} size={36} /></span>
           <span className="mobile-conv-pill-copy">
-            <strong><SwarmGlyph mode={conversation.executionMode} />{bodyOwner.title}</strong>
+            <strong><SwarmGlyph mode={conversation.executionMode} />{title}</strong>
             <small><span className={`mobile-conv-state is-${conversation.face}`}>{stateWord}</span>{subtitleParts ? ` · ${subtitleParts}` : harnessLabel ? ` · ${harnessLabel}` : ""}</small>
           </span>
           {hasUnreadCrew ? <span className="mobile-conv-pill-dot" aria-hidden="true" /> : null}
@@ -200,18 +200,18 @@ export function MobileSessionView({ objectiveRecord, language, active, runtimeSt
       // 이름 변경·보관은 화면 주인의 것이다 — 구성원 본문을 보는 동안에도 메뉴 머리는 그 주인을 말한다.
       caption: objectiveRecord.title,
       items: [
-        { id: "conversation-info", label: t("mobile.conv.infoAria", { title: bodyOwner.title }), run: () => setMobileDestination({ kind: "info" }) },
+        { id: "conversation-info", label: t("mobile.conv.infoAria", { title }), run: () => setMobileDestination({ kind: "info" }) },
         ...mobileObjectiveMenuItems({ objectiveRecord, bodyItems, t, onArchive: archive }),
       ],
     },
   } : {
     variant: "portrait",
-    title: bodyOwner.title,
+    title,
     objectiveMode: conversation.executionMode,
     leading: inLedger ? "back" : "menu",
     onBack: stepBack,
     portrait: {
-      key: `${bodyOwner.id}\u0001${bodyOwner.title}\u0001${conversation.face}\u0001${minisKey}\u0001${summaryParts}\u0001${hasUnreadCrew ? 1 : 0}`,
+      key: `${bodyOwner.id}\u0001${title}\u0001${conversation.face}\u0001${minisKey}\u0001${summaryParts}\u0001${hasUnreadCrew ? 1 : 0}`,
       label: mode ? `${mode} · ${portraitLabel}` : portraitLabel,
       avatar: <ConversationAvatar conversation={conversation} size={72} />,
       unread: hasUnreadCrew,

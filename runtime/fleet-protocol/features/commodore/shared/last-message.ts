@@ -59,9 +59,36 @@ function stripInlineCodeSpans(input: string): { readonly text: string; readonly 
   return { text: out, spans, sentinel };
 }
 
+const TABLE_RULE = /^[ \t]{0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+
+function tableCells(line: string): string[] {
+  return line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim());
+}
+
+/** 마크다운 표를 걷는다. 머리 줄 바로 아래에 칸 수가 같은 구분 줄이 있을 때만 표다 — 보통 문장의 `a | b`는 그대로 둔다. */
+function splitTables(input: string): { readonly text: string; readonly cells: readonly string[] } {
+  const lines = input.split("\n");
+  const kept: string[] = [];
+  const cells: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const rule = lines[i + 1];
+    if (!line.includes("|") || rule === undefined || !rule.includes("|") || !TABLE_RULE.test(rule) || tableCells(line).length !== tableCells(rule).length) {
+      kept.push(line);
+      continue;
+    }
+    cells.push(...tableCells(line));
+    i += 2;
+    while (i < lines.length && lines[i]!.includes("|")) { cells.push(...tableCells(lines[i]!)); i += 1; }
+    i -= 1;
+    kept.push("");
+  }
+  return { text: kept.join("\n"), cells: cells.filter(Boolean) };
+}
+
 /**
- * 대화 미리보기 한 줄 — 코드 울타리와 인라인 마크다운 기호(백틱·강조·링크·제목·인용·목록)는 빼고 글자는 유지한 채
- * 공백을 한 칸으로 접는다. 사령관의 마지막 말과 TaskForce 원장 미리보기가 같은 평문 규칙을 쓴다.
+ * 대화 미리보기 한 줄 — 코드 울타리와 표, 인라인 마크다운 기호(백틱·강조·링크·제목·인용·목록)는 빼고 글자는 유지한 채
+ * 공백을 한 칸으로 접는다. 표뿐인 말은 칸의 글을 쉼표로 잇는다. 사령관의 마지막 말과 TaskForce 원장 미리보기가 같은 평문 규칙을 쓴다.
  */
 export function previewPlainText(raw: string): string {
   const withoutFences = raw.replace(/```[\s\S]*?(```|$)/g, " ");
@@ -69,7 +96,12 @@ export function previewPlainText(raw: string): string {
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
     .replace(/^[ \t]{0,3}>[ \t]?/gm, "")
     .replace(/^[ \t]{0,3}[*+-][ \t]+/gm, "");
-  const { text: withoutCode, spans, sentinel } = stripInlineCodeSpans(withoutBlockPrefixes);
+  const { text, cells } = splitTables(withoutBlockPrefixes);
+  return inlinePlainText(text) || inlinePlainText(cells.join(", "));
+}
+
+function inlinePlainText(input: string): string {
+  const { text: withoutCode, spans, sentinel } = stripInlineCodeSpans(input);
   let stripped = withoutCode
     .replace(/!\[([^\]]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, "$1")
     .replace(/\[([^\]]+)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, "$1");

@@ -18,7 +18,7 @@ export function describeTheaterRegistrationError(error: unknown, t: Translate): 
  */
 export function describeTheaterFolderFailure(code: string | undefined, t: Translate): FailureNoticeProps {
   function notice(title: CoreMessageKey, cause: CoreMessageKey, tone: "warn" | "coral"): FailureNoticeProps {
-    return { title: t(title), cause: t(cause), diagnostic: code, tone };
+    return { title: t(title), cause: t(cause), tone };
   }
 
   switch (code) {

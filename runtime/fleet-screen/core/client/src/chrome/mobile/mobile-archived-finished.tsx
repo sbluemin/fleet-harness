@@ -9,6 +9,7 @@ import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { useRailEntries, type RailEntryBinding } from "../pane/pane-registry.js";
 import { entryIconOf } from "./mobile-destinations.js";
 import { MobileIcon } from "./mobile-icons.js";
+import { setMobileReturnDestination } from "./mobile-store.js";
 import "./mobile-tools-search.css";
 
 /** 보관한 완료 목표는 살아 있는 지휘관 명단과 별개다. 세션 없는 목표도 복원 없이 읽을 입구를 남긴다. */
@@ -31,7 +32,7 @@ export function MobileArchivedFinished({ commodoreId, leave }: {
       {open ? (
         <div className="mobile-archived-finished-list">
           {finished.map(({ entryId, item }) => (
-            <button key={`${entryId}:${item.id}`} type="button" data-press="r1" className="mobile-conv-row" onClick={() => leave(item.open)}>
+            <button key={`${entryId}:${item.id}`} type="button" data-press="r1" className="mobile-conv-row" onClick={() => leave(() => { setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId, returnTab: "sessions" } }); item.open(); })}>
               <span className="mobile-conv-row-av">{item.avatarObjectiveId !== undefined
                 ? <KeyedAvatar avatarKey={objectiveRecordAvatarKey(item.avatarObjectiveId)} role="commander" state="done" size={40} label="" decorative />
                 : <span className="mobile-conv-round is-static">{entryIconOf(bindings, entryId)}</span>}</span>

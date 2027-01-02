@@ -19,7 +19,7 @@ import { MobilePluginScreen } from "./mobile-plugin-screen.js";
 import { MobileSessionView } from "./mobile-session-view.js";
 import { MobileTabPager, type PrimaryTabIndex } from "./mobile-tab-pager.js";
 import { MobileMoreSplitRail, MobileTools } from "./mobile-tools.js";
-import { consumeMobileReturnDestination, getMobileDestination, setMobileDestination, setMobileMoreSelection, useMobileDestination, type MobileDestination } from "./mobile-store.js";
+import { getMobileDestination, setMobileDestination, setMobileMoreSelection, setMobileReturnDestination, useMobileDestination, type MobileDestination } from "./mobile-store.js";
 import { openMobileConversation, openMobileDrawer, openMobileHome } from "./mobile-shortcut-sheet.js";
 import { useConsoleState, useConsoleStateOf } from "../../hooks/use-store.js";
 import { MobileArchiveScreen } from "./mobile-archive-screen.js";
@@ -223,6 +223,7 @@ export function MobileShell({ language, onCloseObjective }: {
       return true;
     }
     if (tab === 2) {
+      setMobileReturnDestination(null);
       setMobileDestination({ kind: "plugins" });
       return true;
     }
@@ -239,9 +240,19 @@ export function MobileShell({ language, onCloseObjective }: {
   // ── Detail push/pop transition tracking (frozen-clone exit avoids ghost back-layers) ─
   const detailNode: ReactNode = currentDetailKey === null ? null
     : destination.kind === "attention" ? <MobileAttentionScreen />
-    : destination.kind === "command-board" ? <MobileCommandBoardScreen commodoreId={destination.commodoreId ?? null} />
+    : destination.kind === "command-board" ? <MobileCommandBoardScreen commodoreId={destination.commodoreId ?? null} from={destination.from} />
     : destination.kind === "archive" ? <MobileArchiveScreen />
-    : destination.kind === "search" ? <MobileSearchScreen key={destination.scope ?? "all"} scope={destination.scope} onBack={() => setMobileDestination(destination.scope === "archive" ? { kind: "archive" } : { kind: "home" })} />
+    : destination.kind === "search" ? (
+      <MobileSearchScreen
+        key={destination.scope ?? "all"}
+        scope={destination.scope}
+        onBack={() => {
+          if (destination.from) setMobileDestination(destination.from);
+          else if (destination.scope === "archive") setMobileDestination({ kind: "archive" });
+          else openMobileHome();
+        }}
+      />
+    )
     : destination.kind === "plugin" ? <MobilePluginScreen key={destination.entryId} entryId={destination.entryId} language={language} />
     : null;
 
@@ -548,7 +559,7 @@ export function MobileShell({ language, onCloseObjective }: {
           </span>
           <button type="button" aria-label={t("conversation.rail.origin.home")} aria-current={activeTab === 0 ? "page" : undefined} onClick={openMobileHome}><MobileIcon name="home" /></button>
           <button type="button" aria-label={t("mobile.nav.conversation")} aria-current={activeTab === 1 ? "page" : undefined} onClick={openMobileConversation}><MobileIcon name="chat" /></button>
-          <button type="button" aria-label={t("mobile.list.more")} aria-current={activeTab === 2 ? "page" : undefined} onClick={() => setMobileDestination({ kind: "plugins" })}><MobileIcon name="grid" /></button>
+          <button type="button" aria-label={t("mobile.list.more")} aria-current={activeTab === 2 ? "page" : undefined} onClick={() => { setMobileReturnDestination(null); setMobileDestination({ kind: "plugins" }); }}><MobileIcon name="grid" /></button>
         </nav>
       ) : null}
     </main>
@@ -569,16 +580,15 @@ function ConversationPublisher({ objectiveRecord }: { readonly objectiveRecord: 
 /**
  * 모바일 지휘판 — 전체 사령관 목표를 4열 탭(시작 전 · 진행 중 · 검토 대기 · 완료)으로 보고 카드에서 바로 사령관에게 지시한다.
  */
-function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: string | null }) {
+function MobileCommandBoardScreen({ commodoreId, from }: { readonly commodoreId: string | null; readonly from?: MobileDestination }) {
   const t = useT();
   const handleBack = () => {
-    const returnTo = consumeMobileReturnDestination();
     if (commodoreId) {
       openCommodoreMobile("sessions", commodoreId, true);
       return;
     }
-    if (returnTo) {
-      setMobileDestination(returnTo);
+    if (from) {
+      setMobileDestination(from);
       return;
     }
     openMobileHome();
@@ -593,10 +603,13 @@ function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: strin
     onBack: handleBack,
   });
   useEffect(() => pushBackLayer(() => backRef.current()), []);
+  const boardDest: MobileDestination = commodoreId
+    ? { kind: "command-board", commodoreId, ...(from ? { from } : {}) }
+    : { kind: "command-board", ...(from ? { from } : {}) };
   return (
     <MobileCommandBoard
       initialCommodoreId={commodoreId}
-      onOpenObjective={(item) => openBoardObjective(item, commodoreId ? { kind: "command-board", commodoreId } : { kind: "command-board" })}
+      onOpenObjective={(item) => openBoardObjective(item, boardDest)}
     />
   );
 }

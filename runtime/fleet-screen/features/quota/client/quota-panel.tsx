@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useStat
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { ConfirmDialog } from "@fleet-console/ui/react";
+import { ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
 
 import {
   QUOTA_PACE_ELEVATED,
@@ -735,7 +735,7 @@ export function CliAuthControls({ provider, status, quota, layout = "inline", t,
   readonly provider: CliAuthProvider;
   readonly status: string | null;
   readonly quota?: ProviderDto;
-  readonly layout?: "inline" | "panel" | "models";
+  readonly layout?: "inline" | "panel" | "models" | "mobile";
   readonly t: T;
   readonly now?: number;
   readonly children?: React.ReactNode;
@@ -850,6 +850,32 @@ export function CliAuthControls({ provider, status, quota, layout = "inline", t,
         </div>
       </div>
     );
+  }
+  if (layout === "mobile") {
+    const canSignIn = login.phase === "idle" && (
+      (restricted && !(status === "ok" || status === "stale" || (provider === "antigravity" && status === "error")))
+      || (!restricted && machine && auth && !auth.busy && auth.status === "signed_out")
+    );
+    if (canSignIn) {
+      return (
+        <>
+          <button
+            type="button"
+            className="quota-m-row quota-m-action"
+            data-cli={provider}
+            disabled={!machine || working}
+            onClick={() => { if (machine) void startLogin(machine, provider); }}
+          >
+            <span className="quota-m-copy">
+              {t(status === "expired" ? "quota.login.action.again" : "quota.login.action")}
+              <small>{t(LOGIN_BODY_KEY[provider])}</small>
+            </span>
+            <ChevronGlyph direction="right" className="quota-m-caret" />
+          </button>
+          {errorBanner}
+        </>
+      );
+    }
   }
   return <div className="quota-cli-auth" data-cli={provider} aria-busy={working}>
     <div className="quota-cli-main">{controls()}</div>

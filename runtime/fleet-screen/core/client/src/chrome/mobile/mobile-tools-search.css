@@ -467,6 +467,27 @@
   background: var(--m-awaiting-glow);
 }
 
+.mobile-archive-row {
+  padding: 0 12px 0 0;
+  gap: 8px;
+}
+.mobile-archive-row-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 12px 0 12px 16px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+.mobile-archive-row-main:focus-visible { outline: none; box-shadow: var(--focus-face); }
+
 .mobile-archive-restore {
   flex: none;
   min-height: 40px;

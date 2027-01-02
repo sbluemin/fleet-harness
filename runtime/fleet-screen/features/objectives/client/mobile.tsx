@@ -12,17 +12,21 @@ import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
 import { focusAdmiralAsk } from "../../admiral/client/admiral-state.js";
 
+import type { MongleState } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { MAX_CONTEXT, unseenRecords, type Decision, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { bandChoices, bandFailure } from "./board-actions.js";
 import { commodoreAliasOf, livePersonHolds, openAsks, openCommodoreMobile } from "./board-commodore.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
-import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
+import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
 import { resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import { groupSharedFolderEntries, sharedFolderPreviewable } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
-import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { consumeMobileReturnDestination, setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { openCommodoreMobile as openCommodoreTab } from "../../commodore/client/commodore-state.js";
+import { conversationStateWord } from "../../../core/client/src/chrome/mobile/mobile-conversation-row.js";
+import { useT as useCoreT } from "../../../core/client/src/i18n/index.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
 import { findServer } from "../../../core/client/src/runtime/fleet.js";
 import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
@@ -138,13 +142,15 @@ function readObjectiveMobileRowValues(objectiveId: string, locale: ConsoleLocale
     if (activity === "running") running += 1;
     else if (activity === "awaiting") awaiting += 1;
   }
+  const videoCount = objective.criteria.reduce((sum, criterion) => sum + (criterion.seal?.videos?.length ?? 0), 0);
+  const totalResults = objective.results.length + videoCount;
   const value: ObjectiveMobileRowValues = {
     goal: objective.criteria.length > 0 ? { text: t("objectives.mobile.criteria", { met: criteriaMet(objective), total: objective.criteria.length }) } : null,
     crew: unseen > 0 ? { text: t("objectives.tabs.unseenDot"), tone: "awaiting" }
       : awaiting > 0 ? { text: t("objectives.awaiting.word"), tone: "awaiting" }
       : running > 0 ? { text: t("objectives.mobile.crewWorking", { count: running }) }
       : { text: t("objectives.mobile.row.members", { members: objective.members.length }) },
-    results: objective.results.length > 0 ? { text: t("objectives.results.count", { count: objective.results.length }) } : null,
+    results: totalResults > 0 ? { text: t("objectives.results.count", { count: totalResults }) } : null,
     foot: objective.criteria.length > 0
       ? t("objectives.mobile.row.summary", { members: objective.members.length, met: criteriaMet(objective), total: objective.criteria.length })
       : t("objectives.mobile.row.members", { members: objective.members.length }),
@@ -301,6 +307,12 @@ export function objectiveOfObjective(objectiveId: string): Objective | null {
   return null;
 }
 
+/** 구성원 세션 id에 해당하는 역할 이름 — 구성원이 아니면 null. */
+export function objectiveMemberRole(objectiveId: string): string | null {
+  const objective = objectiveOfObjective(objectiveId);
+  return objective?.members.find((member) => member.id === objectiveId)?.role ?? null;
+}
+
 // ── 상세 ──
 
 interface Recipient { readonly id: string; readonly role: string; readonly state: string }
@@ -331,7 +343,7 @@ interface ObjectiveActions {
  */
 function objectiveActions(objective: Objective, objectiveRecords: ObjectiveIndex, t: T, launchAvailable: boolean): ObjectiveActions {
   const done = !!objective.done;
-  if (objective.archived && !done) {
+  if (objective.archived) {
     return { recipients: [], message: false, extend: false, complete: false, handOff: false, stop: false, commence: null, finish: null };
   }
   const working = !done && (WORKING.has(ownActivityOf(objectiveRecords, objective.id)) || objective.members.some((member) => member.sessionName !== null && WORKING.has(activityOf(objectiveRecords, member.id))));
@@ -357,7 +369,7 @@ function objectiveActions(objective: Objective, objectiveRecords: ObjectiveIndex
     : has("start") || has("resume")
       ? { kind, reason: !launchAvailable ? t("objectives.band.reason.unavailable") : null, primary }
       : choices.gated ? { kind, reason: t("objectives.band.gated", { count: objective.criteriaProposals.length }), primary }
-        : working ? { kind, reason: t("objectives.mobile.commence.working"), primary } : null;
+        : null;
   const finish: ObjectiveActions["finish"] = done || !objective.awaitingReview ? null : {
     blocked: choices.primary === "complete" && !choices.gated ? null
       : commanderAwaiting ? "awaiting"
@@ -441,6 +453,7 @@ export function MobileConversationObjective({ ctx }: { readonly ctx: PaneContext
  */
 export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: PaneContext; readonly objectiveId: string }) {
   const t = getT(ctx.language, true);
+  const coreT = useCoreT();
   const language = ctx.language ?? "en";
   const objective = useObjective(objectiveId);
   const objectiveRecords = objectiveRecordIndex(useObjectiveSummaries());
@@ -503,8 +516,8 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const personActions = useCallback((current: ObjectiveActions | null): MobileBarMenuItem[] => {
     if (!current) return [];
     const items: MobileBarMenuItem[] = [];
-    // 「메시지」는 늘 선다 — 받을 세션이 없거나 띠가 다른 할 일을 먼저 세우는 동안은 흐리게.
-    items.push({ id: "message", label: t("objectives.message"), icon: <MessageIcon />, disabled: !current.message, run: () => setSheet(true) });
+    // 「메시지」는 보낼 수 있을 때만 세워, 못 누르는 흐린 항목이 ⋮ 에 끼지 않게 한다.
+    if (current.message) items.push({ id: "message", label: t("objectives.message"), icon: <MessageIcon />, run: () => setSheet(true) });
     // 후속 후보가 남아 있으면 띠처럼 곧바로 완료하지 않고 고르기 시트를 연다 — 누르는 순간의 판정을 쓴다.
     if (current.complete) items.push({ id: "complete", label: t("objectives.review.complete"), icon: <CheckIcon />, run: () => { if (latest.current.actions?.finish?.followups) setFollowupSheet(true); else act("/objective/complete"); } });
     // 범위 넓히기 — 한마디(필수)를 받는 시트를 연다. 검토 대기이거나 완료한 목표에서만 선다.
@@ -547,6 +560,15 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
       })
       .catch((error: unknown) => speak(bandFailure(translate, error, { message: false, talk: false })));
   }, [machine, rail]);
+  const handleRootBack = useCallback(() => {
+    const returnTo = consumeMobileReturnDestination();
+    if (!returnTo) { window.history.back(); return; }
+    if (returnTo.kind === "plugin" && returnTo.entryId === "commodore" && returnTo.params?.returnTab === "sessions" && returnTo.params.commodoreId) {
+      openCommodoreTab("sessions", returnTo.params.commodoreId, true);
+      return;
+    }
+    setMobileDestination(returnTo);
+  }, []);
   const menuKey = actions ? `${actions.message ? 1 : 0}${actions.extend ? 1 : 0}${actions.complete ? 1 : 0}${actions.handOff ? 1 : 0}${actions.stop ? 1 : 0}${tidy ? 1 : 0}${archivable ? 1 : 0}` : "";
   useEffect(() => {
     if (!mobileBar) return;
@@ -559,9 +581,9 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     const usable = items.some((item) => !item.disabled);
     const menu = usable ? { menu: { label: t("objectives.mobile.menuLabel"), caption: title, items } } : {};
     // 프로필은 둥근 ‹ · ⋮ 만 — 이름·상태는 본문 머리가 말한다. 구역은 한 단 더 깊고, ‹ 는 프로필로 돌아온다.
-    if (section === null) mobileBar.set({ title: "", round: true, depth: 0, ...menu });
-    else mobileBar.set({ title: t(`objectives.tabs.${section}`), subtitle: title, round: true, surface: "glass", depth: 1, onBack: () => setSection(null), ...menu });
-  }, [mobileBar, title, section, menuKey, t, personActions, tidy, archivable, settingsHost, rename, archive]);
+    if (section === null) mobileBar.set({ title: "", round: true, depth: 0, onBack: handleRootBack, ...menu });
+    else mobileBar.set({ title: section === "evidence" ? t("objectives.results.title") : t(`objectives.tabs.${section}`), subtitle: title, round: true, surface: "glass", depth: 1, onBack: () => setSection(null), ...menu });
+  }, [mobileBar, title, section, menuKey, t, personActions, tidy, archivable, settingsHost, rename, archive, handleRootBack]);
 
   // 대화 정보 화면은 호스트가 고른 구역(`detailTab`)만 그린다. `mobileFace=strip` 은 그 화면의 프로필에 오늘·마감과 지금 할 일만 싣는다.
   // 단독 목표 화면은 프로필(행)에서 구역으로 들어갔다가 ‹ 로 돌아온다.
@@ -582,7 +604,10 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const rowActions = embeddedActions.some((item) => !item.disabled) ? embeddedActions : [];
   const rows = readObjectiveMobileRowValues(objective.id, locale);
   const commodoreName = objective.commodoreId ? (commodoreAliasOf(objective.commodoreId, machine) || t("objectives.actor.commodore")) : null;
-  const heroStatus = objective.done ? t("objectives.mobile.state.done") : archived ? t("objectives.members.archived") : fresh ? t("objectives.state.fresh") : memberActivityWord(ownActivityOf(objectiveRecords, objective.id), t);
+  const heroStatus = archived ? t("objectives.members.archived")
+    : objective.done ? conversationStateWord("done", coreT)
+    : fresh ? conversationStateWord("fresh", coreT)
+    : conversationStateWord(commanderMongleState(objective, ownActivityOf(objectiveRecords, objective.id)), coreT);
   const heroSubtitle = [commodoreName, heroStatus].filter(Boolean).join(" · ");
   const sharedCountText = sharedEntries.length > 0 ? t("objectives.results.count", { count: sharedEntries.length }) : null;
   const firstSharedPath = sharedOrdered[0]?.path ?? "";
@@ -607,8 +632,8 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
           ))}
         </div>
       ) : null}
-      {/* 지금 할 일(개시)은 목표 탭·단독 목표 화면에서만 보여, 구성원 탭 등 모든 탭 상단에 중복 노출되지 않게 한다. */}
-      {actions.commence && (!embedded || activeTab === "goal") ? <CommenceCard objective={objective} commence={actions.commence} t={t} language={language} say={say} /> : null}
+      {/* 지금 할 일(개시)은 단독 화면은 프로필 허브 한 곳, 대화 정보는 목표 탭 한 곳에만 둔다. */}
+      {actions.commence && (embedded ? activeTab === "goal" : activeTab === null) ? <CommenceCard objective={objective} commence={actions.commence} t={t} language={language} say={say} /> : null}
     </>
   );
   if (!embedded && activeTab === null) {
@@ -625,12 +650,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
             <div className="objectives-m-rows">
               <DetailRow tab="goal" icon={<GoalIcon />} label={t("objectives.tabs.goal")} value={rows.goal} onOpen={pickTab} />
               <DetailRow tab="crew" icon={<CrewIcon />} label={t("objectives.tabs.crew")} value={rows.crew} onOpen={pickTab} />
-              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openResultViewer(objective.id, "", event.currentTarget, { server: machine })}>
-                <span className="objectives-m-prow-ic"><ResultsIcon /></span>
-                <span className="objectives-m-prow-lb">{t("objectives.results.title")}</span>
-                {rows.results ? <span className={`objectives-m-prow-val${rows.results.tone ? ` is-${rows.results.tone}` : ""}`}>{rows.results.text}</span> : null}
-                <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
-              </button>
+              <DetailRow tab="evidence" icon={<ResultsIcon />} label={t("objectives.results.title")} value={rows.results} onOpen={pickTab} />
               <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, firstSharedPath, event.currentTarget, { server: machine })}>
                 <span className="objectives-m-prow-ic"><FolderIcon /></span>
                 <span className="objectives-m-prow-lb">{t("objectives.shared.title")}</span>
@@ -649,7 +669,6 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
               </div>
             ) : null}
           </nav>
-          {rows.foot ? <p className="objectives-m-profile-foot">{rows.foot}</p> : null}
           <div className="objectives-m-pad objectives-m-profile-actions">{attention}</div>
         </div>
         {overlays}
@@ -665,10 +684,11 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
           <BriefCard objective={objective} t={t} language={language} say={say} />
           <CriteriaCard objective={objective} t={t} />
           <ProposalsCard objective={objective} t={t} language={language} say={say} />
-          <ArtifactsSection objective={objective} sharedEntries={sharedEntries} sharedOrdered={sharedOrdered} sharedFailed={sharedFolder.failed} sharedTruncated={sharedFolder.list?.truncated === true} t={t} />
           <DecisionHistory objective={objective} t={t} />
           <FollowupResults objective={objective} t={t} language={language} say={say} onOpenObjective={(targetId) => leave(() => openObjectiveOnPhone(targetId, objective.theaterId, machine))} />
-        </> : activeTab === "crew" ? <>
+        </> : activeTab === "evidence" ? (
+          <ArtifactsSection objective={objective} sharedEntries={sharedEntries} sharedOrdered={sharedOrdered} sharedFailed={sharedFolder.failed} sharedTruncated={sharedFolder.list?.truncated === true} t={t} />
+        ) : activeTab === "crew" ? <>
           <CrewSection objective={objective} objectiveRecords={objectiveRecords} t={t} crew={crew} onOpenSession={openSession} />
           {/* 임무 — 구성원 탭 맨 아래. 폰은 그래프 대신 글 목록이다 — 머리는 맡은 사람(구성원이 없으면 지휘관), 끝남은 줄 끝의 체크가 말한다. */}
           {objective.missions.length > 0 ? (
@@ -719,6 +739,7 @@ const CrewIcon = () => <Icon><circle cx="12" cy="8" r="3" /><path d="M5 19v-1.2A
 const ResultsIcon = ({ size }: { readonly size?: number }) => <Icon size={size ?? 20}><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /></Icon>;
 const FolderIcon = () => <Icon><path d="M3 6h6l2 2h10v11H3z" /></Icon>;
 const ImageIcon = () => <Icon><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><circle cx="9" cy="10" r="1.5" /><path d="m20.5 16-4.8-4.8L9 18" /></Icon>;
+const VideoIcon = () => <Icon><rect x="3.5" y="5.5" width="13" height="13" rx="2" /><path d="m16.5 10 4-2.5v9l-4-2.5" /></Icon>;
 const PennantIcon = () => <Icon><path d="M5.5 21V3.5" /><path d="M5.5 4.5h13l-3.6 4.25 3.6 4.25h-13" /></Icon>;
 
 function DetailRow({ tab, icon, label, value, onOpen }: {
@@ -1002,7 +1023,15 @@ function CrewControls({ open, role, locked, lockedNote, note, t, children }: { r
  * 저장한다(데스크톱 메뉴와 같은 확정 규칙). 세션 판정은 지휘관 = Objective 이
  * 있거나 개시함, 구성원 = 세션 이름이 있음이다. 지휘관은 데스크톱과 같이 개시 전에만 바꾼다.
  */
+function activityToMongleFace(state: string): MongleState {
+  if (state === "running") return "running";
+  if (state === "awaiting") return "awaiting";
+  if (state === "ended") return "ended";
+  return "idle";
+}
+
 function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { readonly objective: Objective; readonly objectiveRecords: ObjectiveIndex; readonly t: T; readonly crew: CrewActions; readonly onOpenSession: (targetId: string) => void }) {
+  const coreT = useCoreT();
   const rows = useLaunchRows();
   const touchable = !objective.done;
   const commanderObjective = objectiveRecords.get(objective.id);
@@ -1011,7 +1040,7 @@ function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { 
   const commanderSession = !!commanderObjective || commanderHasSession;
   // 지휘관 제목이 목표 제목과 같으면 상단 막대가 이미 말한다.
   const commanderTitle = commanderObjective && commanderObjective.title !== objective.title ? commanderObjective.title : undefined;
-  const commanderWord = memberActivityWord(commanderState, t);
+  const commanderWord = commanderState === "closed" ? null : conversationStateWord(activityToMongleFace(commanderState), coreT);
   const patchMember = (member: ObjectiveMember, launch: MemberLaunchChoice) => { crew.send("/member/patch", { memberId: member.id, patch: { launch } }).catch(crew.fail); };
   return (
     <SettingsCard title={t("objectives.mobile.crew")}>
@@ -1026,11 +1055,14 @@ function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { 
       {objective.members.map((member) => {
         const state = crew.memberState(member);
         const badge = memberStatus(member, state, objective, t);
+        const badgeText = badge.status || state === "closed" ? badge.text : conversationStateWord(activityToMongleFace(state), coreT);
         const session = member.sessionName !== null;
-        const title = session ? objectiveRecords.get(member.id)?.title ?? member.sessionName ?? undefined : undefined;
+        const rawTitle = session ? objectiveRecords.get(member.id)?.title ?? member.sessionName ?? undefined : undefined;
+        // 내부 세션 ID가 역할 이름 아래 보조 줄로 노출되지 않게 걸러낸다.
+        const title = rawTitle && rawTitle !== member.role && rawTitle !== member.sessionName && !member.id.startsWith(rawTitle) ? rawTitle : undefined;
         return (
           <SettingsRow key={member.id} label={member.role} icon={<MemberMark objective={objective} member={member} objectiveRecords={objectiveRecords} />}
-            badge={<span className={`objectives-m-badge${badge.status === "failed" ? " is-failed" : ""}`}>{badge.text}</span>}
+            badge={<span className={`objectives-m-badge${badge.status === "failed" ? " is-failed" : ""}`}>{badgeText}</span>}
             {...(title ? { hint: title } : {})}>
             <CrewControls open={session ? () => onOpenSession(member.id) : null} role={member.role} locked={!touchable} note={memberNote(member, state, rows, t)} t={t}>
               <MemberLaunchControl t={t} objective={objective} member={member} state={state} rows={rows} touchable={touchable}
@@ -1122,14 +1154,11 @@ function BriefCard({ objective, t, language, say }: { readonly objective: Object
     }
   }, [clamped, open]);
 
-  const total = objective.criteria.length;
-  const met = criteriaMet(objective);
-  const doneCriteria = total > 0 && met >= total;
   const attached = objective.attachments.length > 0;
-  if (!brief && !attached && total === 0) return null;
+  if (!brief && !attached) return null;
   return (
     <section className="objectives-m-card objectives-m-brief-sec" aria-label={t("objectives.objective.memo")}>
-      {brief || attached ? <h3 className="objectives-m-card-label">{t("objectives.objective.memo")}</h3> : null}
+      <h3 className="objectives-m-card-label">{t("objectives.objective.memo")}</h3>
       <NoteAttachments objective={objective} t={t} touchable={!objective.done}
         onRemove={(attachment) => { void post(machine, "/attachment/remove", { objectiveId: objective.id, attachmentId: attachment.id, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }} />
       {brief ? (
@@ -1144,12 +1173,6 @@ function BriefCard({ objective, t, language, say }: { readonly objective: Object
             </button>
           ) : null}
         </>
-      ) : null}
-      {total > 0 ? (
-        <div className="objectives-m-meter-block">
-          <p className="objectives-m-criteria">{t("objectives.mobile.criteria", { met, total })}</p>
-          <div className="objectives-m-meter" role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={met} aria-label={t("objectives.criteria.title")}><i className={doneCriteria ? "is-done" : undefined} style={{ width: `${(met / total) * 100}%` }} /></div>
-        </div>
       ) : null}
     </section>
   );
@@ -1185,12 +1208,14 @@ function CriteriaCard({ objective, t }: { readonly objective: Objective; readonl
   const total = objective.criteria.length;
   if (total === 0) return null;
   const met = criteriaMet(objective);
+  const doneCriteria = met >= total;
   return (
     <section className="objectives-m-section" aria-label={t("objectives.criteria.title")}>
       <h2 className="objectives-m-glab">
         <span>{t("objectives.criteria.title")}</span>
         <span className="objectives-m-glab-count">{t("objectives.criteria.count", { met, total })}</span>
       </h2>
+      <div className="objectives-m-meter" role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={met} aria-label={t("objectives.criteria.title")}><i className={doneCriteria ? "is-done" : undefined} style={{ width: `${(met / total) * 100}%` }} /></div>
       <div className="objectives-m-grp">
         {objective.criteria.map((criterion) => {
           const isMet = criterion.met !== undefined;
@@ -1237,24 +1262,27 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
 }) {
   const machine = useMachine();
   const resolveMedia = (path: string) => machine?.mediaUrl(path) ?? path;
-  const hasResults = objective.results.length > 0;
+  const videos = objective.criteria.flatMap((criterion) => criterion.seal?.videos ?? []);
+  const totalResults = objective.results.length + videos.length;
+  const hasResults = totalResults > 0;
   const hasShared = sharedOrdered.length > 0 || sharedFailed;
-  if (!hasResults && !hasShared) return null;
+  if (!hasResults && !hasShared) return <p className="objectives-m-secnote">{t("objectives.results.window.empty")}</p>;
   return (
     <>
       {hasResults ? (
         <section className="objectives-m-section" aria-label={t("objectives.results.title")}>
           <h2 className="objectives-m-glab">
             <span>{t("objectives.results.title")}</span>
-            <span className="objectives-m-glab-count">{objective.results.length}</span>
+            <span className="objectives-m-glab-count">{totalResults}</span>
           </h2>
           <div className="objectives-m-grp">
             {objective.results.map((entry) => {
-              const title = entry.label ?? (entry.kind === "evidence" ? entry.name : entry.kind === "pr" ? `${entry.owner}/${entry.repo} #${entry.number}` : t("objectives.results.artifact.untitled"));
+              const prRef = entry.kind === "pr" ? `${entry.owner}/${entry.repo} #${entry.number}` : "";
+              const title = entry.label ?? (entry.kind === "evidence" ? entry.name : entry.kind === "pr" ? entry.observation.title ?? prRef : t("objectives.results.artifact.untitled"));
               const sub = entry.kind === "evidence"
                 ? (entry.label ? entry.name : "")
                 : entry.kind === "pr"
-                  ? `${entry.owner}/${entry.repo} #${entry.number} · ${t(`objectives.results.pr.${entry.observation.state}`)}`
+                  ? (title === prRef ? t(`objectives.results.pr.${entry.observation.state}`) : `${prRef} · ${t(`objectives.results.pr.${entry.observation.state}`)}`)
                   : (entry.note ?? entry.url);
               const isImage = entry.kind === "evidence" && entry.mediaType !== "text/plain";
               const thumbSrc = isImage ? resolveMedia(resultFileUrl(objective.id, entry)) : null;
@@ -1269,6 +1297,16 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
                 </button>
               );
             })}
+            {videos.map((video) => (
+              <button key={video.id} type="button" data-press="r2" className="objectives-m-row is-nav is-artifact" onClick={(event) => openResultViewer(objective.id, video.id, event.currentTarget, { server: machine })}>
+                <ArtifactThumb src={null} fallback={<VideoIcon />} />
+                <span className="objectives-m-tx">
+                  <span className="objectives-m-row-title">{video.label ?? video.name}</span>
+                  {video.label ? <span className="objectives-m-detail">{video.name}</span> : null}
+                </span>
+                <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
+              </button>
+            ))}
           </div>
         </section>
       ) : null}

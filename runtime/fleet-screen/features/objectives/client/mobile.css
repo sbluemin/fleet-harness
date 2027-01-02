@@ -22,6 +22,7 @@
 }
 .objectives-m-profile { padding: 0 16px calc(28px + var(--m-safe-bottom, 0px)); }
 .objectives-m-hero { display: flex; flex-direction: column; align-items: center; padding: 8px 0 20px; text-align: center; }
+.objectives-m-hero .objectives-avatar { width: 104px; height: 104px; }
 .objectives-m-hero-name { margin: 14px 0 0; max-width: 100%; color: var(--m-text); font-size: var(--m-fs-heading); font-weight: var(--weight-bold); line-height: 1.3; overflow-wrap: anywhere; }
 .objectives-m-hero-status { margin: 4px 0 0; color: var(--m-text-muted); font-size: var(--m-fs-caption); line-height: 18px; }
 .objectives-m .objectives-m-edit { position: relative; margin-top: 14px; min-height: 44px; padding: 0 18px; border-radius: 22px; background: var(--m-chip); color: var(--m-text); font-size: var(--m-fs-secondary); font-weight: var(--weight-medium); --pr-r: 22px; }
@@ -37,7 +38,6 @@
 .objectives-m-prow-val.is-awaiting { color: var(--m-awaiting); }
 .objectives-m-prow-val.is-danger { color: var(--m-danger); }
 .objectives-m-prow-caret { display: grid; flex: none; place-items: center; color: var(--m-text-faint); }
-.objectives-m-profile-foot { margin: 10px 18px 0; color: var(--m-text-faint); font-size: var(--m-fs-caption); }
 .objectives-m-profile .objectives-m-profile-actions { padding: 16px 0 0; }
 
 /* 동작 줄 — 목표 화면 막대 ⋮ 와 같은 사람 동작(메시지·완료·검토로 넘기기·중단)을 알약 줄로. 넘치면 다음 줄로 접는다.
@@ -102,13 +102,6 @@
 .objectives-m-row.is-done .objectives-m-mission-head { color: var(--m-text-muted); }
 .objectives-m-mission-done { display: grid; flex: none; place-items: center; margin-top: 2px; color: var(--m-idle); }
 
-/* 구성원 SettingsCard — 외곽 카드 테두리·채움을 걷어내고 배경과 이어지는 심리스 행 + 인셋 구분선으로 맞춘다. */
-:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body { gap: 0; overflow: visible; border: 0; border-radius: 0; background: transparent; }
-:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile { position: relative; padding-inline: 2px; border-radius: 0; background: transparent; }
-:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile + .fc-settings-row.is-mobile::before { content: ""; position: absolute; top: 0; right: 0; left: 42px; border-top: 1px solid var(--m-hairline); pointer-events: none; }
-:root[data-mobile-scheme="dark"] .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile + .fc-settings-row.is-mobile::before { border-top-color: var(--m-hairline-strong); }
-:root .objectives-m .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row.is-mobile:active { background: var(--m-selected); }
-
 /* 지휘관·구성원 행 — 호스트 모바일 설정 행의 팝업 배치(글리프 | 본문)에 › 칸을 더한다: 1행 이름·배지, 2행 세션 제목(hint), 3행 값 칩,
    4행 예외 줄. ›(세션 열기)는 행의 첫 조작부라 행 어디를 눌러도 그것이 눌린다(호스트 행은 <label>). */
 :root .objectives-m .fc-settings-row.is-mobile:has(.objectives-m-val) { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 0; }
@@ -165,9 +158,7 @@
 .objectives-m .objectives-att-x::before { content: ""; position: absolute; inset: -11px; }
 /* 「더 보기」 누름 칸 44 — 글자·화살표는 자연스럽게 정렬하고 터치 영역은 최소 44px을 확보한다. */
 .objectives-m .objectives-m-more { z-index: 1; display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; min-height: 44px; margin: -6px 0 -10px; padding: 0; box-sizing: border-box; }
-.objectives-m-meter-block { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
-.objectives-m-criteria { margin: 0; font-size: var(--m-fs-caption); color: var(--m-text-muted); font-variant-numeric: tabular-nums; }
-.objectives-m-meter { height: 2px; overflow: hidden; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-hairline-strong) 82%, transparent); }
+.objectives-m-meter { height: 2px; margin: 2px 0 4px; overflow: hidden; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-hairline-strong) 82%, transparent); }
 .objectives-m-meter i { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--aurora); will-change: width; transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease; }
 .objectives-m-meter i.is-done { background: var(--positive); }
 

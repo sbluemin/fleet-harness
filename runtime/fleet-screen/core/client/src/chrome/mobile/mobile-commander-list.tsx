@@ -99,9 +99,13 @@ function CommanderRow({ item, leave }: { readonly item: SideBarRowItem; readonly
   const activity = activityOf(item);
   const open = () => leave(() => {
     const commodoreId = layout.cluster.commodoreId;
+    // 뿌리 없는 목표는 모바일 목표 화면으로 — 돌아올 때 지휘관 세션 목록으로 복귀한다.
+    if (!layout.cluster.root) {
+      setMobileReturnDestination(commodoreId ? { kind: "plugin", entryId: "commodore", params: { commodoreId, returnTab: "sessions" } } : null);
+      layout.cluster.open?.();
+      return;
+    }
     setMobileReturnDestination(commodoreId ? { kind: "plugin", entryId: "commodore", params: { commodoreId } } : null);
-    // 뿌리 없는 목표는 모바일 목표 화면으로 — 가짜 세션 id로 focus하지 않는다.
-    if (!layout.cluster.root) { layout.cluster.open?.(); return; }
     setMobileDestination({ kind: "home" });
     focusObjective(layout.cluster.root);
   });

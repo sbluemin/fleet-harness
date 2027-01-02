@@ -5,6 +5,7 @@ import { followFleetLead, getFleetLead } from "../../../core/client/src/runtime/
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 
 import { accountLabels, needsAccountLogin, providerAccounts, useAccountActions, type AccountProvider } from "./codex-accounts.js";
+import { useCliAuth } from "./cli-auth.js";
 import { clampPercent, displayPercent } from "./meter.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting, useQuotaToolbarSetting } from "./toolbar-setting.js";
@@ -45,6 +46,7 @@ function UsageList() {
   const t = getT(locale);
   const { data, now, requestError, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData();
   const { providerOrder } = useQuotaToolbarSetting();
+  const antigravityMissing = useCliAuth("antigravity").auth?.status === "missing";
   if (requestError && data === null) return <p className="quota-m-note">{t(requestError)}</p>;
   if (data === null) return <p className="quota-m-note" role="status">{t("quota.loading.title")}</p>;
   return (
@@ -80,7 +82,7 @@ function UsageList() {
               ) : (
                 <>
                   {id === "claude" || id === "antigravity" ? (
-                    <CliAuthControls provider={id} status={provider.status} t={t} now={now} />
+                    <CliAuthControls provider={id} status={provider.status} layout="mobile" t={t} now={now} />
                   ) : id === "codex" && login ? (
                     <LoginRows expired={provider.status === "expired"} now={now} locale={locale} t={t} />
                   ) : null}
@@ -120,12 +122,12 @@ function UsageList() {
                     <div className="quota-m-row">
                       <span className="quota-m-copy">{t("quota.stale", { provider: name, t: elapsed(provider.fetchedAt, now) })}</span>
                     </div>
-                  ) : !readable && !login && !unqueried && !(hostRead && antigravityRefreshing) ? (
+                  ) : !readable && !login && !unqueried && !(hostRead && antigravityRefreshing) && !(hostRead && antigravityMissing) ? (
                     <div className="quota-m-row">
                       <span className="quota-m-copy">{statusLine(id, provider.status, t)}</span>
                     </div>
                   ) : null}
-                  {hostRead ? (
+                  {hostRead && !antigravityMissing ? (
                     <button
                       type="button"
                       className="quota-m-row quota-m-action"
