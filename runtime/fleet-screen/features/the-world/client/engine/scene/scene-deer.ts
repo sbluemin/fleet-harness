@@ -12,6 +12,7 @@ import { worldAsset } from "../../world-assets.js";
 
 const UP = new Vector3(0, 1, 0);
 const HIP = 1.04;
+const BELLY = .695;
 const REACH = 0.85;
 const HOOF = 0.061;
 const HOCK = 0.065;
@@ -214,43 +215,57 @@ export class DeerHerd {
     const walking = !rest && a.moving && a.stride > 0;
     const stride = walking ? Math.sin(a.stride) : 0;
     const swing = walking ? Math.cos(a.stride) : 0;
+    const fold = rest ? 0 : a.fold;
+    const shift = fold * (1 - fold);
     mesh.position.set(a.x, a.y + 0.035 * stride * stride * a.scale, a.z);
     mesh.quaternion.copy(a.tilt);
+    if (fold) {
+      // 앞무릎부터 꿇고 엉덩이가 뒤따른다. 일어날 때는 뒷발부터 딛는다.
+      mesh.translateY(-BELLY * fold * a.scale);
+      mesh.rotateX(.62 * shift);
+    }
     mesh.scale.setScalar(a.scale);
     mesh.updateMatrix();
     mesh.matrixWorldNeedsUpdate = true;
 
     const graze = rest ? 0.42 : a.graze;
-    const dip = graze * (1 + 0.045 * Math.sin(t * 5));
+    const dip = graze * (1 + 0.045 * Math.sin(t * 5)) + fold * (.17 + .018 * Math.sin(t * 2.2));
     const angle = 0.48 + dip * 1.78;
     const neck = bones.get("neck")!;
     neck.position.set(0, HIP, 0.48);
-    neck.rotation.set(angle, Math.sin(t * 1.43) * 0.18, 0, "YXZ");
+    neck.rotation.set(angle, Math.sin(t * 1.43) * 0.18 + .38 * fold, 0, "YXZ");
     const head = bones.get("head")!;
     head.position.set(0, REACH, 0);
     head.rotation.set(-angle + dip * 0.9 + 0.08, 0, Math.sin(t * 2.1) * 0.045);
     const eyes = bones.get("eyes")!;
     eyes.position.set(0, EYE, 0);
     // 쉬는 동안에는 눈알을 납작하게 눌러 감은 눈금만 남기고, 눈빛은 머리 안으로 접는다.
-    eyes.scale.set(1, rest ? 0.2 : 1, 1);
+    eyes.scale.set(1, rest ? 0.2 : 1 - .8 * fold, 1);
     const glints = bones.get("glints")!;
     glints.position.copy(eyes.position);
-    glints.scale.setScalar(rest ? 0.001 : 1);
+    glints.scale.setScalar(rest || fold > .45 ? 0.001 : 1);
 
     for (const [name, side, front] of LEGS) {
       const x = side * 0.2;
       const hip = front * 0.45;
       const step = stride * front * side;
-      const z = hip + step * 0.19;
+      const z = hip + step * 0.19 + (front > 0 ? .1 : -.02) * fold * fold;
       const foot = this.point.set(x, 0, z).applyMatrix4(mesh.matrix);
       const floor = (getGroundHeight(this.ctx, foot.x, foot.z) - foot.y) / a.scale;
       const bottom = floor + Math.max(0, swing * side * front) * 0.1;
       const back = front < 0 ? HOCK : 0;
-      const knee = bottom + (HIP - bottom) * 0.44;
-      const bend = hip + step * 0.09 - back;
+      // 지면에 발굽을 붙인 채 앞무릎과 뒷발목을 서로 반대쪽으로 접는다.
+      const knee = bottom + (HIP - bottom) * 0.44 - .06 * fold;
+      const bend = hip + step * 0.09 - back * (1 - fold) + front * ((front > 0 ? .5 : .41) * fold + .52 * shift);
       this.link(bones.get(`upper_${name}`)!, x, knee, bend, HIP, hip, Math.hypot(HIP * 0.56, back));
-      this.link(bones.get(`lower_${name}`)!, x, bottom + HOOF, z, knee, bend, Math.hypot(HIP * 0.44 - HOOF, back));
-      bones.get(`hoof_${name}`)!.position.set(x, bottom + HOOF, z);
+      // 발끝이 아래로 향하는 앞발과 위로 향하는 뒷발의 회전축 높이를 보정한다.
+      const ankle = bottom + HOOF + (front > 0 ? .024 * fold + (.18 - .14 * fold) * shift : -.033 * fold + .054 * shift);
+      const lower = bones.get(`lower_${name}`)!;
+      this.link(lower, x, ankle, z, knee, bend, Math.hypot(HIP * 0.44 - HOOF, back));
+      const hoof = bones.get(`hoof_${name}`)!;
+      hoof.position.set(x, ankle, z);
+      if (fold) hoof.quaternion.copy(lower.quaternion);
+      else hoof.quaternion.identity();
     }
     for (const bone of bones.values()) if (!bone.parent) bone.updateMatrixWorld(true);
     skeleton.posed = true;

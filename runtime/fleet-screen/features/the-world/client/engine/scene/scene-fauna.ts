@@ -24,7 +24,7 @@ interface Resident extends Animal {
   grazing: boolean;
   visible: boolean;
   frozen: boolean;
-  gesture: "idle" | "lie" | "shake" | "greet";
+  gesture: "idle" | "lie" | "rise" | "shake" | "greet";
   partner: Resident | null;
   attentive: boolean;
   lastPose: number;
@@ -47,6 +47,10 @@ const RANGE = { sheep: 84, rabbit: 52, deer: 88, goat: 84, lizard: 46 };
 const TAU = 2 * Math.PI;
 const FLOCKS = 20;
 const WARRENS = 18;
+const RABBIT_TURN = 1.2;
+const RABBIT_TOUCH = 2.4;
+const RABBIT_NOSE = .65;
+const HOP_TIME = .36;
 const ROCKS = 12;
 const CLEARINGS = [GLADE, STELES, TOWER, { x: 8, z: 72 }];
 // 산길 선반은 길 밖으로 나서면 바로 절벽이다. 산기슭과 남쪽 능선의 완만한 턱에서부터 찾는다.
@@ -119,7 +123,8 @@ function placeGroup(ctx: SceneContext, pass: WorldRebuildPass, species: Species,
     const seed = hash2(x, z);
     const variant = species === "deer" ? animals.length === start : seed > 0.48;
     const index = animals.length - start;
-    const gesture = species !== "sheep" ? "idle" : index === 2 ? "lie" : index === 3 ? "shake" : "idle";
+    const gesture = (species === "deer" && index === 1) || (species === "sheep" && index === 2)
+      ? "lie" : species === "sheep" && index === 3 ? "shake" : "idle";
     const duration = gesture === "lie" ? 6 : 4;
     const a: Resident = {
       species, variant, coat: (hash2(cx, cz) + index * .618) % 1, fold: 0, shake: 0, greet: 0, scale: 0.91 + hash2(z, x) * 0.19,
@@ -189,7 +194,7 @@ function pause(a: Resident): void {
   a.stride = 0;
   a.turn = 0;
   const seed = hash2(a.x, a.time);
-  if (a.species === "sheep" && seed < .27) a.gesture = "lie";
+  if ((a.species === "sheep" || a.species === "deer") && seed < .27) a.gesture = "lie";
   else if (a.species !== "deer" && a.species !== "lizard" && seed > .78) a.gesture = "shake";
   a.grazing = a.gesture === "idle" && seed < .65;
   a.duration = a.remaining = (a.gesture === "lie" ? 5 : 2.8) + 5 * hash2(a.z, a.time);
@@ -197,49 +202,68 @@ function pause(a: Resident): void {
 
 // 근처에서 쉬고 있는 둘만 짝을 짓는다. 다가올 때도 평소의 보행·충돌 판정을 따른다.
 function greetNeighbor(ctx: SceneContext, a: Resident): boolean {
+  const rabbit = a.species === "rabbit";
   let nearest: Resident | undefined;
-  let reach = 5.6;
+  let reach = rabbit ? 7.6 : 5.6;
   for (const b of ctx.fauna.animals) {
-    if (b === a || b.species !== "sheep" || b.moving || b.gesture !== "idle" || !b.visible || b.frozen
-      || b === ctx.fauna.friend || b.graze > .2 || b.attentive) continue;
+    if (b === a || b.species !== a.species || b.moving || b.gesture !== "idle" || !b.visible || b.frozen
+      || b === ctx.fauna.friend || (!rabbit && b.graze > .2) || b.attentive) continue;
     const d = Math.hypot(b.x - a.x, b.z - a.z);
-    if (d > reach || d < 1.28 * (a.scale + b.scale)) continue;
+    // 토끼는 양쪽에서 한 번씩 뛰어올 거리가 필요하다.
+    const minDistance = rabbit ? RABBIT_NOSE * (a.scale + b.scale) + 1 : 1.28 * (a.scale + b.scale);
+    if (d > reach || d < minDistance) continue;
     nearest = b;
     reach = d;
   }
   if (!nearest) return false;
   a.partner = nearest;
   nearest.partner = a;
-  for (const sheep of [a, nearest]) {
-    sheep.gesture = "greet";
-    sheep.graze = 0;
-    sheep.duration = sheep.remaining = 3.9 + Math.max(0, reach - 2.7) / 1.12;
+  const duration = rabbit
+    ? RABBIT_TURN + (reach - RABBIT_NOSE * (a.scale + nearest.scale)) / (2 * SPEED.rabbit) + RABBIT_TOUCH
+    : 3.9 + Math.max(0, reach - 2.7) / (2 * SPEED.sheep);
+  for (const animal of [a, nearest]) {
+    animal.gesture = "greet";
+    if (!rabbit) animal.graze = 0;
+    animal.duration = animal.remaining = duration;
   }
   return true;
 }
 
-function approachPartner(ctx: SceneContext, a: Resident, b: Resident, dt: number): void {
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
+function turnToward(a: Resident, dx: number, dz: number, limit: number): number {
   const yaw = Math.atan2(dx, dz) - a.yaw;
   const delta = Math.atan2(Math.sin(yaw), Math.cos(yaw));
-  a.yaw += Math.sign(delta) * Math.min(Math.abs(delta), dt * 2.7);
-  const gap = Math.hypot(dx, dz) - 1.37 * (a.scale + b.scale);
+  a.yaw += Math.sign(delta) * Math.min(Math.abs(delta), limit);
+  return delta;
+}
+
+function approachPartner(ctx: SceneContext, a: Resident, b: Resident, dt: number): void {
+  const rabbit = a.species === "rabbit";
+  const elapsed = a.duration - a.remaining;
+  if (rabbit) a.graze = Math.max(0, a.graze - dt * 2);
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const delta = turnToward(a, dx, dz, dt * 2.7);
+  const gap = Math.hypot(dx, dz) - (rabbit ? RABBIT_NOSE : 1.37) * (a.scale + b.scale);
   a.moving = false;
-  if (Math.abs(delta) < .08 && gap > .005) {
-    const step = Math.min(gap, dt * SPEED.sheep);
+  if (Math.abs(delta) < .08 && gap > .005 && (!rabbit || elapsed > RABBIT_TURN)) {
+    const step = Math.min(gap, dt * SPEED[a.species]);
     const x = a.x + Math.sin(a.yaw) * step;
     const z = a.z + Math.cos(a.yaw) * step;
-    if (!overlaps(ctx.fauna.animals, "sheep", x, z, a) && clearGround(ctx, "sheep", x, z)) {
+    if (!overlaps(ctx.fauna.animals, a.species, x, z, a) && clearGround(ctx, a.species, x, z)) {
       a.x = x;
       a.z = z;
-      a.stride += step * 5;
+      if (rabbit) {
+        // 둘이 돌아본 뒤 남은 거리를 온전한 뜀으로 나누어 코 앞에 착지한다.
+        const travel = a.duration - RABBIT_TURN - RABBIT_TOUCH;
+        const hops = Math.max(1, Math.round(travel / HOP_TIME));
+        a.stride = Math.PI * hops * Math.min(1, (elapsed - RABBIT_TURN) / travel);
+      } else a.stride += step * 5;
       a.moving = true;
     }
   }
-  settleAnimal(ctx, a);
-  const elapsed = a.duration - a.remaining;
-  a.greet = smoothstep(.2, .01, gap) * smoothstep(0, .6, a.remaining)
+  if (a.moving || delta !== 0) settleAnimal(ctx, a);
+  const contact = rabbit ? smoothstep(RABBIT_TOUCH, RABBIT_TOUCH - .35, a.remaining) : 1;
+  a.greet = contact * smoothstep(.2, .01, gap) * smoothstep(0, .6, a.remaining)
     * (.68 + .32 * Math.sin(5 * elapsed + a.coat * 3));
 }
 
@@ -256,16 +280,19 @@ function advance(ctx: SceneContext, a: Resident, dt: number): void {
     a.stride = a.remaining = 0;
   }
   if (!a.moving && a.remaining <= 0) {
-    const seek = a.species === "sheep" && a.gesture === "idle" && hash2(a.z, a.time) < .65;
+    const seek = a.gesture === "idle" && (a.species === "rabbit" || a.species === "sheep")
+      && hash2(a.z, a.time) < .65;
+    const part = a.species === "rabbit" && a.gesture === "greet";
     finishGesture(a);
     if (seek && greetNeighbor(ctx, a)) return;
     const dx = a.homeX - a.x;
     const dz = a.homeZ - a.z;
     const seed = hash2(a.x, a.time);
-    const target = dx * dx + dz * dz > 6 ? Math.atan2(dx, dz) : seed * TAU;
+    const target = part ? a.yaw + Math.PI + (seed - .5) * 1.5
+      : dx * dx + dz * dz > 6 ? Math.atan2(dx, dz) : seed * TAU;
     a.turn = Math.atan2(Math.sin(target - a.yaw), Math.cos(target - a.yaw));
     a.moving = true;
-    a.duration = a.remaining = a.species === "rabbit" ? 1.08 : a.species === "lizard" ? 0.52 : 2 + seed * 1.8;
+    a.duration = a.remaining = a.species === "rabbit" ? HOP_TIME * 3 : a.species === "lizard" ? 0.52 : 2 + seed * 1.8;
   }
   if (!a.moving) {
     const edge = Math.min(a.remaining, a.duration - a.remaining);
@@ -375,13 +402,27 @@ export function updateFauna(ctx: SceneContext, frame: SceneFrame): void {
     a.attentive = nearby < 4.6 ** 2;
     if (!visible || frozen) continue;
     if (a !== friend) {
-      if (player && a.attentive) {
+      const dt = Math.min(.06, frame.dt);
+      // 다가오다 물러서도 일어나던 동작은 마친다. 산책·탑승은 위에서 바로 전환한다.
+      if (a.attentive && a.gesture === "lie" && a.fold > 0) {
+        a.gesture = "rise";
+        a.duration = a.remaining = .42 * a.fold;
+      }
+      if (a.gesture === "rise") {
+        a.time += dt;
+        a.remaining -= dt;
+        a.fold = Math.min(a.fold, smoothstep(0, a.duration, a.remaining));
+        if (a.remaining <= 0) finishGesture(a);
+      } else if (player && a.attentive) {
         if (a.moving) pause(a);
         finishGesture(a);
         a.time += frame.dt;
-        a.yaw = Math.atan2(player.x - a.x, player.z - a.z);
+        if (a.species === "deer" || a.species === "sheep") {
+          const turn = turnToward(a, player.x - a.x, player.z - a.z, dt * 3.6);
+          if (Math.abs(turn) > .0001) settleAnimal(ctx, a);
+        } else a.yaw = Math.atan2(player.x - a.x, player.z - a.z);
         a.graze = 0;
-      } else advance(ctx, a, Math.min(0.06, frame.dt));
+      } else advance(ctx, a, dt);
     }
     animated = true;
   }
