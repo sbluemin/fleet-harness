@@ -27,6 +27,7 @@ import {
 import {
   mountCompanionOverlay,
   observeStateMotion,
+  setCompanionListUnread,
   type Companion3dRuntimeHandle,
   type CompanionBehaviorPreferences,
   type CompanionBehaviorPreferencesPatch,
@@ -88,6 +89,8 @@ export interface CompanionOverlayBootstrapData {
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
   readonly desk?: CompanionDeskState | undefined;
+  /** 전체 채팅에 읽지 않은 말이 있다. 「목록」에 점을 찍는다. */
+  readonly feedUnread?: true | undefined;
   readonly consoleObstacle?: CompanionBounds | undefined;
 }
 
@@ -112,6 +115,8 @@ export interface CompanionStateChangedPayload {
   readonly shortcut?: { readonly accelerator: string; readonly status: string } | undefined;
   readonly commodores?: readonly CompanionOutCommodore[] | undefined;
   readonly desk?: CompanionDeskState | undefined;
+  /** 전체 채팅에 읽지 않은 말이 있다. 「목록」에 점을 찍는다. */
+  readonly feedUnread?: true | undefined;
   readonly consoleObstacle?: CompanionBounds | undefined;
 }
 
@@ -428,6 +433,7 @@ export function mountCompanionOverlayDocument(
     passes = next;
     if (!shape) void bridge.companion.setPointerPassthrough({ passthrough: next }).catch(() => {});
   };
+  setCompanionListUnread(bootstrap.feedUnread === true);
   let crewRef: ReturnType<typeof createCommodoreCrew> | null = null;
   const shape = bootstrap.platform === "win32"
     ? watchOverlayShape(rootEl.parentElement ?? rootEl, () => workArea, (rects) => bridge.companion.setPointerPassthrough({ passthrough: passes, shape: rects }))
@@ -558,6 +564,7 @@ export function mountCompanionOverlayDocument(
     cleanups.push(
       bridge.on.companionStateChanged((payload) => {
         chatBehind = isChatBehind(payload);
+        setCompanionListUnread(payload.feedUnread === true);
         crew.followState(payload, chatBehind);
         flight = payload.avatarFlight ?? null;
         admiralStood = mount.getStandingPoint() ?? lastDrawnAnchor ?? admiralStood;

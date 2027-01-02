@@ -27,6 +27,7 @@ import {
   isConsoleMotionLevel,
   type ConsoleMotionLevel,
 } from "@fleet-console/protocol/features/settings/shared/motion";
+import { FLEET_FEED_ROW_ID } from "@fleet-console/protocol/features/workbench/shared/fleet-sidebar";
 import {
   DEFAULT_COMPANION_BEHAVIOR_PREFERENCES,
   DEFAULT_COMPANION_SHORTCUT_ACCELERATOR,
@@ -821,6 +822,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let deskConnectionId: string | null = null;
   /** 가운데 칸에서 말하고 있는 사람. 제독이면 `""`, 사령관이면 그 열쇠이고, 아무와도 말하지 않으면 `null`이다. */
   let deskTalking: string | null = null;
+  /** 전체 채팅에 읽지 않은 말이 있다. 캐릭터 곁의 「목록」에 점을 찍는다. */
+  let feedUnread = false;
   /** 가운데 칸의 플로우를 연 주인. 제독이면 `{}`이고 사령관·태스크포스면 그 참조다. */
   let deskFlowOwner: CompanionDeskPerson | null = null;
   /** 가운데 칸을 부른 캐릭터의 자리. 꺼낸 사령관·태스크포스에서 연 칸도 그 자리에서 펼쳐진다. */
@@ -1469,6 +1472,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     return {
       ...(commodores.length > 0 ? { commodores } : {}),
       ...(shownDesk ? { desk: shownDesk } : {}),
+      ...(feedUnread ? { feedUnread } : {}),
       ...(consoleObstacle ? { consoleObstacle } : {}),
       enabled,
       overlayVisible: (!snoozed || admiralReturning()) && overlayVisible && overlayWindow !== null && !overlayWindow.isDestroyed(),
@@ -4063,6 +4067,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         shortcut: currentShortcutState(),
         ...(commodores.length > 0 ? { commodores } : {}),
         ...(shownDesk ? { desk: shownDesk } : {}),
+        ...(feedUnread ? { feedUnread } : {}),
         ...(consoleObstacle ? { consoleObstacle } : {}),
       };
     },
@@ -4399,6 +4404,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     reportUnread({ unread, ...ref }: CompanionUnreadInput): { readonly ok: true } {
+      if (ref.commodoreId === FLEET_FEED_ROW_ID) {
+        if (feedUnread !== unread) {
+          feedUnread = unread;
+          emitStateChanged();
+        }
+        return { ok: true };
+      }
       const out = outCommodores.get(commodoreKey(ref));
       if (!out || (out.unread === true) === unread) return { ok: true };
       out.unread = unread;
@@ -4702,6 +4714,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     openDesk(patch: CompanionDeskPatch): { readonly ok: true } {
       if (!sessionActive || quitting || disposed || talk.form === "chat") return { ok: true };
+      const connectionId = serverConnectionId();
+      if (patch.feed) {
+        if (connectionId) askDesk("talk", { commodore: { connectionId, commodoreId: FLEET_FEED_ROW_ID } });
+        return { ok: true };
+      }
       // 퀵 입력에서 다른 대화를 골랐다. 퀵 입력을 접고 가운데 칸이 받는다.
       if (patch.center && chatOpen) closeChatInternal(true, false, stepAdmiralTalk({ ...talk, ways: false }, { type: "outside" }));
       const { pins, outside, ...sides } = patch;
