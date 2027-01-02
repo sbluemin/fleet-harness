@@ -685,7 +685,7 @@
   --world-night-kit-veil: rgba(8, 14, 48, 0.34);
   --world-night-kit-window: rgba(23, 32, 82, 0.92);
   /* 대화 서랍의 말풍선과 입력창. 유리 위에 불투명하게 선다. */
-  --world-night-kit-bubble-face: #2b3a7c;
+  --world-night-kit-bubble-face: #3f51a3;
   --world-night-kit-composer-face: #263370;
   /* 놀이 책의 「오늘의 출항」 카드. 위아래 두 색의 밝기와 채도이고 색상 각은 놀이마다 정한다. 흰 글자가 아래쪽에 앉는다. */
   --world-voyage-card-l1: 76%;
