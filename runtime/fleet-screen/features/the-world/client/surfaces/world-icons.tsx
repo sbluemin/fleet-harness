@@ -76,7 +76,20 @@ export type WorldIconName =
   | "chevronDown"
   | "chevronUp"
   | "zoomIn"
-  | "contrast";
+  | "contrast"
+  | "send"
+  | "plus"
+  | "chevronRight"
+  | "chevronLeft"
+  | "check"
+  | "search"
+  | "more"
+  | "filter"
+  | "pause"
+  | "play"
+  | "at"
+  | "list"
+  | "shield";
 
 export type WorldIconTone =
   | "inherit"
@@ -562,6 +575,40 @@ const ICON_PATHS: Record<WorldIconName, () => ReactElement> = {
     <>
       <circle cx="12" cy="12" r="7.8" />
       <path d="M12 4.2a7.8 7.8 0 0 1 0 15.6Z" fill="currentColor" fillOpacity="0.82" stroke="none" />
+    </>
+  ),
+  send: () => <path d="M12 19V5.5M6 11.5l6-6 6 6" />,
+  plus: () => <path d="M12 5v14M5 12h14" />,
+  chevronRight: () => <path d="M9.5 6l6 6-6 6" />,
+  chevronLeft: () => <path d="M14.5 6l-6 6 6 6" />,
+  check: () => <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  search: () => (
+    <>
+      <circle cx="11" cy="11" r="6" />
+      <path d="M15.5 15.5 20 20" />
+    </>
+  ),
+  more: () => (
+    <>
+      <circle cx="6" cy="12" r="1.2" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" />
+      <circle cx="18" cy="12" r="1.2" fill="currentColor" />
+    </>
+  ),
+  filter: () => <path d="M4 7h16M7 12h10M10 17h4" />,
+  pause: () => <path d="M8.5 6v12M15.5 6v12" />,
+  play: () => <path d="M8 5.5 18.5 12 8 18.5z" fill="currentColor" fillOpacity="0.25" />,
+  at: () => (
+    <>
+      <circle cx="12" cy="12" r="3.5" />
+      <path d="M15.5 12v1.4a2.3 2.3 0 0 0 4.6 0V12a8.1 8.1 0 1 0-3.3 6.5" />
+    </>
+  ),
+  list: () => <path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" />,
+  shield: () => (
+    <>
+      <path d="m12 3.5 7 2.6v5.4c0 4.3-2.8 7.4-7 9-4.2-1.6-7-4.7-7-9V6.1z" />
+      <path d="m9 12 2.2 2.2 4-4.2" />
     </>
   ),
 };

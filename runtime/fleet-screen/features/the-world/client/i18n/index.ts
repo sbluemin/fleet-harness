@@ -1,8 +1,20 @@
 import { NAVAL_BASE_ENABLED } from "../engine/regions/naval-base/layout.js";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { createTranslator } from "@fleet-console/i18n/translate";
+import { hudEn, hudKo } from "./groups/hud.js";
+import { fleetEn, fleetKo } from "./groups/fleet.js";
+import { standupEn, standupKo } from "./groups/standup.js";
+import { booksEn, booksKo } from "./groups/books.js";
+import { playEn, playKo } from "./groups/play.js";
+import { talkEn, talkKo } from "./groups/talk.js";
 
 export const theWorldEn = {
+  ...hudEn,
+  ...fleetEn,
+  ...standupEn,
+  ...booksEn,
+  ...playEn,
+  ...talkEn,
   "theWorld.supply.title": "Supply crates",
   "theWorld.supply.waiting": "{count} waiting",
   "theWorld.supply.remaining": "{count} left",
@@ -1555,6 +1567,12 @@ export const theWorldEn = {
 };
 
 export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
+  ...hudKo,
+  ...fleetKo,
+  ...standupKo,
+  ...booksKo,
+  ...playKo,
+  ...talkKo,
   "theWorld.supply.title": "보급 상자",
   "theWorld.supply.waiting": "도착한 상자 {count}개",
   "theWorld.supply.remaining": "남은 상자 {count}개",
