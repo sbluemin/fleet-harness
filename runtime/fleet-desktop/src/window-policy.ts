@@ -274,10 +274,11 @@ export function createQuickPanel(
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    // macOS의 `type: "panel"`(NSWindowStyleMaskNonactivatingPanel)은 외부 앱에서 패널을 클릭할 때
-    // 앱은 활성화되지만 keyWindow가 nil로 남는 상태를 만들어 퀵 입력·중앙 채팅창의 키보드 입력이 먹통이 된다.
-    // 일반 floating BaseWindow + visibleOnFullScreen(skipTransformProcessType: true) 조합으로
-    // Dock 아이콘과 전체 화면 위 표시를 유지하면서 정상 keyWindow 전환을 보장한다.
+    // macOS에서는 다른 앱의 전체 화면 Space 위에 Space 전환 없이 뜨기 위해 NSPanel(type: "panel")이 필요하다.
+    // 일반 데스크톱 Space에서의 입력 먹통(NonactivatingPanel의 keyWindow=nil)은 mac-local-auth의
+    // setWindowNonactivating으로 일반 Space에서 NSWindowStyleMaskNonactivatingPanel을 끄고
+    // 타 앱 전체 화면 Space 위에서만 켜는 방식으로 해결한다.
+    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
   });
   if (options.platform === "darwin") panel.excludedFromShownWindowsMenu = true;
   keepWindowEnabled(panel, options.platform);

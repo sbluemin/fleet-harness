@@ -3866,7 +3866,7 @@ describe("companion.openMainWindow argument validation", () => {
     }
   });
 
-  it("keeps macOS overlay above desk panels, dismisses Quick Input on desktop press without blurring pinned panels, and preserves focus on desk clicks", () => {
+  it("keeps macOS overlay above desk panels, dismisses Quick Input on desktop press without blurring pinned panels, and preserves focus on desk clicks", async () => {
     vi.useFakeTimers();
     const area: CompanionWorkArea = { x: 0, y: 0, width: 1600, height: 1000, scaleFactor: 1 };
     let cursor = { x: 600, y: 400 };
@@ -3884,6 +3884,9 @@ describe("companion.openMainWindow argument validation", () => {
     } as unknown as ScreenBridge;
     let overlayRef: ReturnType<typeof createFakeOverlayWindow> | null = null;
     const restoreFrontmostApp = vi.fn();
+    const setPanelNonactivating = vi.fn();
+    let thirdPartyFullScreen = false;
+    const spaceListeners: Array<() => void> = [];
     const controller = createCompanionController({
       platform: "darwin",
       store: createInMemoryCompanionStore({ enabled: true }),
@@ -3893,6 +3896,16 @@ describe("companion.openMainWindow argument validation", () => {
       displays,
       captureFrontmostApp: () => 4321,
       restoreFrontmostApp,
+      setPanelNonactivating,
+      isThirdPartyFullScreenSpace: () => thirdPartyFullScreen,
+      detectMacFullScreenSpace: async () => thirdPartyFullScreen,
+      subscribeActiveSpace: (listener) => {
+        spaceListeners.push(listener);
+        return () => {
+          const i = spaceListeners.indexOf(listener);
+          if (i >= 0) spaceListeners.splice(i, 1);
+        };
+      },
       isPointerPressed: () => pressed,
       createOverlayWindow: (wa) => {
         overlayRef = createFakeOverlayWindow(wa);
@@ -3960,6 +3973,34 @@ describe("companion.openMainWindow argument validation", () => {
       expect(controller.getChatTarget().desk?.left).toBe(true);
       expect(chat.panel.blurCalls).not.toHaveBeenCalled();
       expect(restoreFrontmostApp).not.toHaveBeenCalled();
+      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, false);
+
+      // Entering a third-party Fullscreen Space enables NonactivatingPanel so shortcut Quick Input floats over the app,
+      // and closing Quick Input hides the panel again and restores focus to the fullscreen app even when Left is pinned.
+      thirdPartyFullScreen = true;
+      for (const listener of spaceListeners) listener();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, true);
+      expect(chat.panel.win.isVisible()).toBe(false);
+
+      restoreFrontmostApp.mockClear();
+      controller.summonChat();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(controller.getChatTarget().talk.form).toBe("quick");
+      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, true);
+      expect(chat.panel.win.isVisible()).toBe(true);
+
+      controller.talk({ event: { type: "close" } }, true);
+      await vi.advanceTimersByTimeAsync(350);
+      expect(controller.getChatTarget().talk.form).toBe("away");
+      expect(chat.panel.win.isVisible()).toBe(false);
+      expect(restoreFrontmostApp).toHaveBeenCalledWith(4321);
+
+      // Returning to a normal Desktop Space disables NonactivatingPanel again.
+      thirdPartyFullScreen = false;
+      for (const listener of spaceListeners) listener();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(setPanelNonactivating).toHaveBeenLastCalledWith(chat.panel.win, false);
     } finally {
       controller.dispose();
       vi.useRealTimers();

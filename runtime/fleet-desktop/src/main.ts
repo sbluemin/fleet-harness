@@ -490,6 +490,7 @@ async function boot(): Promise<void> {
     onScreenWindows?(): readonly MacWindowRow[] | null;
     frontmostApp?(): { readonly pid: number; readonly bundleId?: string; readonly bundlePath?: string } | null;
     setWindowStationary?(handle: Buffer): boolean;
+    setWindowNonactivating?(handle: Buffer, nonactivating: boolean): boolean;
   }
   /** 제독이 선 창의 누르기를 고치는 함수. 다른 앱에서 단추를 누르고 있는지도 알려 주고, 초점도 아래 앱에 넘긴다. */
   type WindowsOverlayInput = ((handle: Buffer) => void) & { isPointerPressed?(): boolean; passFocusBelow?(handle: Buffer): boolean; isOtherAppFullScreen?(): Promise<boolean> };
@@ -2369,6 +2370,14 @@ async function boot(): Promise<void> {
               if (!window || window.isDestroyed() || !window.isVisible() || !window.isFullScreen()) return false;
               return screen.getDisplayMatching(window.getBounds()).id === screen.getDisplayMatching(area).id;
             },
+            isThirdPartyFullScreenSpace: (area: Electron.Rectangle) => {
+              if (window && !window.isDestroyed() && window.isVisible() && window.isFullScreen()
+                && screen.getDisplayMatching(window.getBounds()).id === screen.getDisplayMatching(area).id) {
+                return false;
+              }
+              const windows = macLocalAuth?.onScreenWindows?.();
+              return windows ? isMacFullScreenSpace(windows, screen.getDisplayMatching(area).bounds) === true : false;
+            },
           }
         : {}),
       ...(process.platform === "darwin" ? { pickImages: pickCompanionImages } : {}),
@@ -2382,6 +2391,10 @@ async function boot(): Promise<void> {
         keepWindowStationary: (target: { getNativeWindowHandle?(): Buffer }) => {
           const handle = target.getNativeWindowHandle?.();
           if (handle) macLocalAuth?.setWindowStationary?.(handle);
+        },
+        setPanelNonactivating: (target: { getNativeWindowHandle?(): Buffer }, nonactivating: boolean) => {
+          const handle = target.getNativeWindowHandle?.();
+          if (handle) macLocalAuth?.setWindowNonactivating?.(handle, nonactivating);
         },
       } : {}),
       detectWindowsFullScreenApp: () => windowsFullScreenDetector(),

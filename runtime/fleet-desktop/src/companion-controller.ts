@@ -210,7 +210,6 @@ export interface CompanionOverlayWindowLike {
     visible: boolean,
     options?: { readonly visibleOnFullScreen?: boolean; readonly skipTransformProcessType?: boolean },
   ): void;
-  getNativeWindowHandle?(): Buffer;
   showInactive(): void;
   /** 초점을 주지 않고 같은 층의 맨 앞으로 올린다. */
   moveTop?(): void;
@@ -325,6 +324,10 @@ export interface CompanionControllerDeps {
   readonly activateApp?: () => void;
   /** macOS: 바탕화면 클릭(Show Desktop)이 패널과 아바타 창을 밀어내지 않도록 stationary 속성을 유지한다. */
   readonly keepWindowStationary?: (window: { getNativeWindowHandle?(): Buffer }) => void;
+  /** macOS: 일반 Space에서는 NonactivatingPanel을 꺼 입력 먹통을 막고, 타 앱 전체 화면 위에서만 켠다. */
+  readonly setPanelNonactivating?: (window: { getNativeWindowHandle?(): Buffer }, nonactivating: boolean) => void;
+  /** macOS: 현재 Space가 우리 콘솔이 아닌 다른 앱의 전체 화면인지 동기적으로 판별한다. */
+  readonly isThirdPartyFullScreenSpace?: (workArea: CompanionWorkArea) => boolean;
   /** macOS: 직전 전면 앱 비동기 조회 최대 대기 시간(ms). 기본 250ms. */
   readonly frontmostCaptureTimeoutMs?: number;
   /** Windows: 현재 전면 외부 앱이 전체화면(영상·게임·브라우저 F11·프레젠테이션) 상태인지 조회한다. */
@@ -946,6 +949,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     overlayPassthrough = true;
     // 주인과 함께 숨는다. 문서는 그대로라 읽던 자리와 쓰던 글이 남는다.
     if (panelStays() && !chatOpen) hidePanelWindow();
+    syncPanelNonactivating();
     clearOverlayHover();
     emitStateChanged();
   };
@@ -953,6 +957,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const showOverlayAfterFullScreen = (): void => {
     if (!hiddenByFullScreen) return;
     hiddenByFullScreen = false;
+    syncPanelNonactivating();
     if (!wantsOverlay() || powerPaused || quitting || disposed) return;
     if (!overlayWindow || overlayWindow.isDestroyed()) return;
     applyOverlayPassthrough(true, true);
@@ -1084,10 +1089,19 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
    */
   const topLevel = platform === "win32" ? "screen-saver" : "floating";
 
+  const syncPanelNonactivating = (): void => {
+    if (platform !== "darwin" || !deps.setPanelNonactivating) return;
+    const panel = screen?.panel;
+    if (!panel || panel.isDestroyed()) return;
+    const overThirdPartyFullScreen = hiddenByFullScreen || deps.isThirdPartyFullScreenSpace?.(workArea) === true;
+    deps.setPanelNonactivating(panel, overThirdPartyFullScreen);
+  };
+
   /** 퀵 입력과 갑판은 쓰던 앱과 전체 화면 앱 위에 선다. */
   const applyPanelLayer = (): void => {
     const panel = screen?.panel;
     if (!panel || panel.isDestroyed()) return;
+    syncPanelNonactivating();
     if (nativeDialogGuardDepth > 0) panel.setAlwaysOnTop(false);
     else panel.setAlwaysOnTop(true, topLevel);
     if (platform === "darwin") {
@@ -2307,7 +2321,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const hideChatWindow = (): void => {
-    if (panelStays() && screen && chatWindow === screen.panel) {
+    if (panelStays() && !hiddenByFullScreen && screen && chatWindow === screen.panel) {
       // 퀵 입력만 물러났다. 펼쳐 둔 칸은 제자리에 남는다.
       liftOverlay();
       startChatHits();
@@ -2354,6 +2368,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     placeDesk();
     setChatBackgroundThrottling(false);
     if (!chatWindow.isVisible()) {
+      syncPanelNonactivating();
       // 문서가 콘솔에서 막 옮겨 왔으면 콘솔의 그림이 남아 있다. 새 그림이 오를 때까지 비치지 않게 하고, 화면은 그 뒤에 움직인다.
       if (!deps.showChatInactive && chatVeilTimer === null) veilChat(chatWindow);
       chatWindow.showInactive();
@@ -2569,6 +2584,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const present = (): void => {
       if (showGen === chatShowGeneration) chatPresentPending = false;
       if (showGen !== chatShowGeneration || overlayQuick === null || quitting || disposed || panel.isDestroyed()) return;
+      syncPanelNonactivating();
       if (quietly) {
         panel.showInactive();
       } else {
@@ -2583,6 +2599,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     };
     if (waitForFrontmostCapture !== null) {
       if (!panel.isVisible()) {
+        syncPanelNonactivating();
         panel.showInactive();
         liftOverlay();
       }
@@ -2919,7 +2936,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     const lowersDeck = emit && wasOpen && prevForm === "deck" && besideShown;
     const lowersChat = emit && wasOpen && prevForm === "chat";
     const wasQuickMeasured = quickMeasured;
-    const keepsPanel = !lowersChat && panelStays() && screen !== null && chatWindow === screen.panel;
+    const keepsPanel = !lowersChat && panelStays() && !hiddenByFullScreen && screen !== null && chatWindow === screen.panel;
     const keepsPanelFocus = keepsPanel && (desk.center || hasLoose());
     const shouldRestoreFocus = restoreFocus && !keepsPanelFocus;
     if (chatWindow && !chatWindow.isDestroyed()) {
@@ -3003,6 +3020,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       ) {
         return;
       }
+      if (screen && chatWindow === screen.panel) syncPanelNonactivating();
       if (quietly) {
         chatWindow.showInactive();
       } else {
@@ -3029,6 +3047,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       // macOS는 숨은 패널에서도 drawn을 보낸다. 직전 앱의 초점은 그대로 두고,
       // 투명한 패널을 먼저 띄워 새 화면이 처음부터 그 패널에 그려지게 한다.
       if (talk.form === "quick" && chatWindow && !chatWindow.isDestroyed() && !chatWindow.isVisible()) {
+        if (screen && chatWindow === screen.panel) syncPanelNonactivating();
         chatWindow.showInactive();
         if (screen && chatWindow === screen.panel) liftOverlay();
       }
