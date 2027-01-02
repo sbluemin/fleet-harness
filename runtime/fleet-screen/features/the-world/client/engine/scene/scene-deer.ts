@@ -1,6 +1,7 @@
 /** 유적의 숲 사슴. 한 덩어리로 이은 몸을 뼈로 움직이며, 보이는 개체에만 메시를 준다. */
 import {
-  Bone, type BufferGeometry, DetachedBindMode, Matrix4, MeshStandardMaterial, Skeleton, SkinnedMesh, Sphere, Vector3,
+  Bone, type BufferGeometry, DetachedBindMode, Matrix4, MeshStandardMaterial, Skeleton, SkinnedMesh, Sphere,
+  SRGBColorSpace, TextureLoader, Vector3,
 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 
@@ -33,6 +34,7 @@ class PosedSkeleton extends Skeleton {
 interface DeerModel {
   readonly doe: BufferGeometry;
   readonly stag: BufferGeometry;
+  readonly coats: readonly MeshStandardMaterial[];
   readonly names: readonly string[];
   readonly inverses: Matrix4[];
 }
@@ -55,7 +57,6 @@ export class DeerHerd {
   private readonly slots = new Map<Animal, Slot>();
   private readonly spare: DeerBody[] = [];
   private readonly bodies: DeerBody[] = [];
-  private readonly material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
   private readonly point = new Vector3();
   private readonly from = new Vector3();
   private readonly to = new Vector3();
@@ -105,29 +106,59 @@ export class DeerHerd {
     }
     this.model?.doe.dispose();
     this.model?.stag.dispose();
-    this.material.dispose();
+    for (const coat of this.model?.coats ?? []) {
+      coat.map?.dispose();
+      coat.dispose();
+    }
     this.model = null;
     this.slots.clear();
     this.spare.length = this.bodies.length = 0;
   }
 
   private async load(): Promise<void> {
-    const { scene } = await new GLTFLoader().loadAsync(worldAsset("scene/deer.glb"));
+    const [{ scene }, atlas] = await Promise.all([
+      new GLTFLoader().loadAsync(worldAsset("scene/deer.glb")),
+      new TextureLoader().loadAsync(worldAsset("scene/deer.webp")).catch((error: unknown) => {
+        if (!this.disposed) console.warn("[scene-deer] Coat failed to load:", error);
+        return null;
+      }),
+    ]);
     const doe = scene.getObjectByName("Doe");
     const stag = scene.getObjectByName("Stag");
     if (!(doe instanceof SkinnedMesh) || !(stag instanceof SkinnedMesh)) throw new Error("Missing deer meshes");
-    // 두 메시가 재질 하나와 뼈대 하나를 함께 쓴다. 여기서는 모양과 바인드 자세만 남긴다.
-    for (const mesh of [doe, stag]) {
-      mesh.material.dispose();
-      mesh.skeleton.dispose();
-    }
+    const coat = doe.material;
+    if (!(coat instanceof MeshStandardMaterial)) throw new Error("Missing deer coat");
+    // 암수는 한 재질을 공유한다. 관절은 자세를 바꿀 때마다 직접 움직인다.
+    doe.skeleton.dispose();
+    stag.skeleton.dispose();
     if (this.disposed) {
+      atlas?.dispose();
+      coat.dispose();
       doe.geometry.dispose();
       stag.geometry.dispose();
       return;
     }
+    // 같은 원본 그림을 네 칸으로 나누고 재질별로 읽는 위치만 옮긴다.
+    const coats = [coat];
+    if (atlas && doe.geometry.hasAttribute("uv")) {
+      atlas.colorSpace = SRGBColorSpace;
+      atlas.flipY = false;
+      coat.map = atlas;
+      for (let i = 1; i < 4; i++) {
+        const other = coat.clone();
+        other.map = atlas.clone();
+        other.map.offset.set((i % 2) * 0.5, Math.floor(i / 2) * 0.5);
+        coats.push(other);
+      }
+    } else {
+      // 예전 모델은 원래 정점 색을 유지하고, 새 모델에 그림만 없으면 바탕을 갈색으로 칠한다.
+      if (doe.geometry.hasAttribute("uv")) coat.color.setHex(0xc58454);
+      atlas?.dispose();
+    }
     const { bones, boneInverses } = doe.skeleton;
-    this.model = { doe: doe.geometry, stag: stag.geometry, names: bones.map((bone) => bone.name), inverses: boneInverses };
+    this.model = {
+      doe: doe.geometry, stag: stag.geometry, coats, names: bones.map((bone) => bone.name), inverses: boneInverses,
+    };
     // 멈춘 무리는 다음 그리기가 오지 않을 수 있어 기다리던 개체를 바로 세운다.
     for (const [a, slot] of this.slots) this.show(a, slot);
   }
@@ -138,6 +169,10 @@ export class DeerHerd {
     if (!slot.body) {
       const body = this.spare.pop() ?? this.create(model);
       body.mesh.geometry = a.variant ? model.stag : model.doe;
+      // 한 무리에서 이어서 태어나는 암사슴 둘은 체격이 같아도 무늬가 다르다.
+      const order = this.ctx.fauna.animals.findIndex((animal) => animal === a);
+      const tile = (a.scale < 1 ? 0 : 2) + (order & 1);
+      body.mesh.material = model.coats[tile] ?? model.coats[0]!;
       body.mesh.visible = true;
       slot.body = body;
       slot.settled = false;
@@ -160,7 +195,7 @@ export class DeerHerd {
     const tail = bones.get("tail")!;
     tail.position.setFromMatrixPosition(new Matrix4().copy(model.inverses[model.names.indexOf("tail")]!).invert());
     const skeleton = new PosedSkeleton([...bones.values()], model.inverses);
-    const mesh = new SkinnedMesh(model.doe, this.material);
+    const mesh = new SkinnedMesh(model.doe, model.coats[0]!);
     mesh.name = "deer";
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
