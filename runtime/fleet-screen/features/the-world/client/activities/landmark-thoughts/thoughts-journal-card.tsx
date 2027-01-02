@@ -1,11 +1,12 @@
 import type { WorldRegionId } from "../../engine/regions/region-contract.js";
+import { PlayCard } from "../../surfaces/acts/play-card.js";
+import { KitButton } from "../../surfaces/kit/world-kit.js";
 import { WorldIcon } from "../../surfaces/world-icons.js";
 import {
   LANDMARK_THOUGHT_REGION_ORDER,
   LANDMARK_THOUGHTS,
   pickThoughtText,
 } from "./thoughts-catalog.js";
-import "./landmark-thoughts.css";
 
 export interface LandmarkThoughtsJournalCardProps {
   readonly currentRegionId: WorldRegionId;
@@ -29,70 +30,24 @@ export function LandmarkThoughtsJournalCard({
   onClose,
 }: LandmarkThoughtsJournalCardProps) {
   const isEn = locale === "en";
-  const discoveredCount = LANDMARK_THOUGHT_REGION_ORDER.filter(
-    (id) => (heardRegions[id] ?? 0) > 0,
-  ).length;
-  const currentSpec = LANDMARK_THOUGHTS[currentRegionId];
+  const heard = LANDMARK_THOUGHT_REGION_ORDER.filter((id) => (heardRegions[id] ?? 0) > 0).length;
 
   return (
-    <div
-      className="the-world-landmark-thoughts-card"
-      role="dialog"
-      aria-label={isEn ? "Landmark Inner Thoughts" : "명소 속마음"}
-    >
-      <div className="the-world-landmark-thoughts-head">
-        <h3 className="the-world-landmark-thoughts-title">
-          <WorldIcon name="sparkle" tone="amber" size={16} />
-          <span>{isEn ? "Landmark Thoughts" : "명소 속마음"}</span>
-        </h3>
-        <span className="the-world-landmark-thoughts-count">
-          {discoveredCount} / {LANDMARK_THOUGHT_REGION_ORDER.length}
-        </span>
-      </div>
-
-      <div className="the-world-landmark-thoughts-quote">
-        <div className="the-world-landmark-thoughts-speaker">
-          {speakerName} · {pickThoughtText(currentSpec.title, locale)}
-        </div>
-        <p className="the-world-landmark-thoughts-line">“{quoteText}”</p>
-      </div>
-
-      <div className="the-world-landmark-thoughts-grid">
-        {LANDMARK_THOUGHT_REGION_ORDER.map((regionId) => {
-          const spec = LANDMARK_THOUGHTS[regionId];
-          const count = heardRegions[regionId] ?? 0;
-          const discovered = count > 0;
-          const isCurrent = regionId === currentRegionId;
+    <PlayCard locale={isEn ? "en" : "ko"} icon="chat" name={isEn ? "Landmark thoughts" : "명소 속마음"} onClose={onClose} pressOutside
+      line={<><b className="twk-acts-verse">{speakerName}</b>{isEn ? `“${quoteText}”` : `「${quoteText}」`}</>}
+      action={<KitButton size="lg" tone="pri" onClick={onListenAgain}>{canListenAnother ? (isEn ? "Hear another companion" : "다른 동행에게 듣기") : isEn ? "Listen again" : "다시 듣기"}</KitButton>}>
+      <div className="twk-cap">{isEn ? "Places you heard" : "들은 명소"} {heard}/{LANDMARK_THOUGHT_REGION_ORDER.length}</div>
+      <ul className="twk-acts-places">
+        {LANDMARK_THOUGHT_REGION_ORDER.map((id) => {
+          const done = (heardRegions[id] ?? 0) > 0;
           return (
-            <div
-              key={regionId}
-              className={`the-world-landmark-thoughts-cell${discovered ? " is-discovered" : ""}${isCurrent ? " is-current" : ""}`}
-            >
-              <span>{pickThoughtText(spec.title, locale)}</span>
-              <span>{discovered ? "✓" : "·"}</span>
-            </div>
+            <li key={id} data-done={done || id === currentRegionId}>
+              <span className="twk-acts-done">{done ? <WorldIcon name="check" size={14} /> : null}</span>
+              <span className="twk-one">{pickThoughtText(LANDMARK_THOUGHTS[id].title, locale)}</span>
+            </li>
           );
         })}
-      </div>
-
-      <div className="the-world-landmark-thoughts-actions">
-        <button type="button" className="the-world-landmark-thoughts-btn" onClick={onListenAgain}>
-          {canListenAnother
-            ? isEn
-              ? "Hear another companion"
-              : "다른 동행 속마음 듣기"
-            : isEn
-              ? "Listen again"
-              : "다시 듣기"}
-        </button>
-        <button
-          type="button"
-          className="the-world-landmark-thoughts-btn is-primary"
-          onClick={onClose}
-        >
-          {isEn ? "Close" : "닫기"}
-        </button>
-      </div>
-    </div>
+      </ul>
+    </PlayCard>
   );
 }

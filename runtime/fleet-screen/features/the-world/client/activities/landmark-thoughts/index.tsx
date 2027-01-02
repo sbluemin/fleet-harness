@@ -261,32 +261,24 @@ function LandmarkThoughtsOverlay({ session, ctx, onClose }: WorldActivityOverlay
   }
 
   return (
-    <div
-      className="the-world-landmark-thoughts-backdrop"
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
+    <LandmarkThoughtsJournalCard
+      currentRegionId={regionId}
+      speakerName={speakerName}
+      quoteText={quoteText}
+      heardRegions={heardRegions}
+      canListenAnother={companions.length > 1}
+      locale={ctx.locale}
+      onListenAgain={() => {
+        ctx.sendEngineCommand("listen", {
+          regionId,
+          playerX: ctx.playerX,
+          playerZ: ctx.playerZ,
+          cycle: true,
+        });
+        onClose();
       }}
-    >
-      <LandmarkThoughtsJournalCard
-        currentRegionId={regionId}
-        speakerName={speakerName}
-        quoteText={quoteText}
-        heardRegions={heardRegions}
-        canListenAnother={companions.length > 1}
-        locale={ctx.locale}
-        onListenAgain={() => {
-          ctx.sendEngineCommand("listen", {
-            regionId,
-            playerX: ctx.playerX,
-            playerZ: ctx.playerZ,
-            cycle: true,
-          });
-          onClose();
-        }}
-        onClose={onClose}
-      />
-    </div>
+      onClose={onClose}
+    />
   );
 }
 

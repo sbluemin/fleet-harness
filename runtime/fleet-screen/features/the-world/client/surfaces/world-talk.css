@@ -1,0 +1,344 @@
+/*
+ * 월드 안의 대화 서랍. 안쪽은 콘솔의 대화를 그대로 쓴다(`world-conversation.tsx`).
+ * 여기서는 서랍의 유리와 너비를 정하고, 콘솔이 쓰는 색 토큰을 낮·노을·밤의 것으로 바꿔 끼우기만 한다.
+ * 콘솔 부품 하나하나를 다시 칠하지 않는다. 어긋나 보이면 먼저 토큰이 빠졌는지 본다.
+ */
+
+/* ── 서랍 ── */
+@keyframes the-world-drawer-in {
+  from { opacity: 0; transform: translateX(-24px); }
+}
+
+.the-world-drawer {
+  position: absolute;
+  top: var(--world-drawer-top, var(--world-drawer-gap, 12px));
+  bottom: var(--world-drawer-gap, 12px);
+  left: var(--world-drawer-start, 12px);
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  width: clamp(484px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.5), 520px);
+  max-width: var(--world-drawer-max-width, 100%);
+  overflow: hidden;
+  border-radius: 18px;
+  background: linear-gradient(165deg, var(--twk-sheet-a), var(--twk-sheet-b));
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  box-shadow: inset 0 0 0 1px var(--twk-edge), 0 2px 6px -2px var(--twk-shade-a), 0 14px 34px -14px var(--twk-shade-b);
+  color: var(--twk-ink);
+  pointer-events: auto;
+  user-select: text;
+  animation: the-world-drawer-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.the-world-drawer.has-custom-width { width: min(var(--world-drawer-width, 520px), var(--world-drawer-max-width, 100%)); }
+.the-world-drawer.is-resizing { user-select: none; }
+/* 원탁과 사람 사이를 오가면 서랍은 그대로 있고 안쪽만 바뀐 것처럼 보인다. */
+.the-world-drawer[data-handover] { animation: none; }
+
+.the-world-drawer-resize-handle {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 20;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.the-world-drawer-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  width: 3px;
+  height: 44px;
+  border-radius: 2px;
+  background: var(--twk-ink3);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 160ms ease;
+}
+.the-world-drawer-resize-handle:is(:hover, :focus-visible, .is-active)::after { opacity: 0.8; }
+.the-world-drawer-resize-handle:focus { outline: none; }
+.the-world-drawer-resize-readout {
+  position: absolute;
+  top: 12px;
+  right: 48px;
+  z-index: 20;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--twk-solid);
+  color: var(--twk-ink);
+  font-size: var(--t-sm);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* ── 콘솔 대화의 자리 ── */
+.the-world-talk {
+  --conversation-surface: transparent;
+  --conversation-top-row: 52px;
+  --conversation-top-fade: 16px;
+  --agent-chat-font: var(--font-code);
+  flex: 1 1 auto;
+  background: none;
+  font-family: var(--font-ui);
+}
+:root .the-world-talk.companion-chat-shell { border-radius: 18px; box-shadow: none; }
+/* 유리 뒤로 월드가 비쳐서 위쪽은 덮개 대신 글 자체를 옅게 한다. */
+.the-world-talk .conversation-column::before { content: none; }
+.the-world-talk .has-avatar-header .group-chat-log {
+  -webkit-mask-image: linear-gradient(transparent 56px, #000 112px);
+  mask-image: linear-gradient(transparent 56px, #000 112px);
+}
+.the-world-talk .companion-notice-cards ~ * .group-chat-log { -webkit-mask-image: none; mask-image: none; }
+.the-world-talk .companion-notice-cards { --companion-notice-face: var(--surface-panel); }
+.the-world-talk .companion-partner-mark.is-ask { background: var(--twk-star); color: var(--twk-star-ink); }
+/* 옆 패널은 대화를 덮고 선다. 덮개는 월드의 안개를 쓴다. */
+.the-world-talk .commodore-objective-panel-scrim { background: var(--twk-veil); }
+.the-world-talk .commodore-objective-panel-column.is-drawer {
+  border: 0;
+  background: var(--twk-solid);
+  box-shadow: -12px 0 32px -12px var(--twk-shade-b);
+}
+.the-world-talk .commodore-objective-panel { border: 0; background: none; box-shadow: none; }
+.the-world-talk-close { position: absolute; top: 10px; right: 12px; z-index: 8; }
+.the-world-talk-close .fleet-caption-action { border-radius: var(--radius-pill); }
+.the-world-talk-close .fleet-caption-action:is(:hover, :focus-visible) { border-color: transparent; background: var(--control-rest-hover); color: var(--text-primary); }
+.the-world-talk :is(.the-world-machine-stage, .the-world-real-chat-host, .conversation-main) {
+  flex: 1 1 auto;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.the-world-talk :is(.the-world-machine-stage, .the-world-real-chat-host) { flex-direction: column; }
+.the-world-talk-notice {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* 지휘관의 대화는 목표의 상세와 플로우를 오간다. */
+.the-world-talk .world-objective-view-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.the-world-talk .world-objective-view-tabs {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 12px 8px;
+}
+.the-world-talk .world-objective-view-tab {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--t-md);
+  cursor: pointer;
+}
+.the-world-talk .world-objective-view-tab:hover { background: var(--wash-hover); color: var(--text-primary); }
+.the-world-talk .world-objective-view-tab.is-active { background: var(--wash-selected); color: var(--text-primary); font-weight: var(--weight-bold); }
+.the-world-talk .world-objective-view-tab:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.the-world-talk :is(.world-objective-detail-body, .world-objective-flow-body) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.the-world-talk :is([data-role="commander"], [data-role="member"]) .conversation-body { padding-top: var(--conversation-overlay-top); }
+.the-world-talk .world-objective-flow-body { --conversation-overlay-top: 0px; }
+.the-world-talk .world-objective-flow-body .group-chat-log { -webkit-mask-image: none; mask-image: none; }
+.the-world-talk .world-objective-detail-body .command-board-sheet { flex: 1 1 auto; min-height: 0; }
+.the-world-talk .world-objective-detail-body .command-board-sheet-footer { background: none; }
+.the-world-talk .world-objective-detail-body .command-board-sheet:has(.command-board-sheet-body) > .command-board-sheet-topbar { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .the-world-drawer { animation: none; }
+}
+:root[data-reduce-motion="on"] .the-world-drawer { animation: none; }
+@media (forced-colors: active) {
+  .the-world-drawer { border: 1px solid CanvasText; }
+  .the-world-drawer-resize-handle:focus-visible { outline: 2px solid CanvasText; outline-offset: -2px; }
+}
+
+/* ── 색 ── */
+.the-world-root .the-world-drawer {
+  --canvas-abyss: var(--twk-solid);
+  --text-primary: var(--twk-ink);
+  --text-secondary: var(--twk-ink2);
+  --text-tertiary: var(--twk-ink3);
+  --text-on-brass: var(--twk-solid);
+  --brass: var(--twk-ink);
+  --brass-bright: var(--twk-ink);
+  --brass-ink: var(--twk-ink);
+  --ink-abyss: var(--twk-solid);
+  --ink-deep: var(--twk-solid);
+  --ink-mid: var(--twk-wash);
+  --ink-veil: color-mix(in oklab, var(--twk-ink3) 55%, transparent);
+  --ink-rim: var(--twk-line);
+  --ink-fog: var(--twk-ink3);
+  --ink-muted: var(--twk-ink2);
+  --ink-spectral: var(--twk-ink2);
+  --ink-pearl: var(--twk-ink);
+  --hairline: var(--twk-line);
+  --hairline-column: var(--twk-line);
+  --hairline-strong: var(--twk-ink3);
+  --surface-rim: var(--twk-line);
+  --surface-rim-strong: var(--twk-ink3);
+  --surface-capsule-rim: var(--twk-line);
+  --wash-hover: var(--twk-wash);
+  --wash-selected: var(--twk-wash2);
+  --control-rest: var(--twk-wash);
+  --control-rest-hover: var(--twk-wash2);
+  --control-wash: var(--twk-wash);
+  --control-wash-hover: var(--twk-wash2);
+  --control-hover-fill: var(--twk-wash2);
+  --control-hover-rim: var(--twk-line);
+  --control-field: var(--twk-wash);
+  --popover-face: var(--twk-solid);
+  --popover-divider: var(--twk-line);
+  --popover-surface-shadow: inset 0 0 0 1px var(--twk-edge), 0 14px 34px -14px var(--twk-shade-b);
+  --dialog-face: var(--twk-solid);
+  --focus-wash: var(--twk-wash2);
+  --focus-face: 0 0 0 2px var(--twk-star);
+  --warn-ink: var(--twk-ask);
+  --aurora-ink: var(--twk-work);
+  --context-rail-accent: var(--twk-work);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer {
+  color-scheme: light;
+  --surface-panel: var(--world-day-kit-bubble-face);
+  --surface-panel-raised: var(--world-day-kit-bubble-face);
+  --surface-capsule: var(--world-day-kit-composer-face);
+  --surface-round-control: var(--world-day-kit-composer-face);
+  --aurora: var(--world-day-aurora);
+  --aurora-deep: var(--world-day-aurora-deep);
+  --aurora-glow: var(--world-day-aurora-glow);
+  --warn: var(--world-day-warn);
+  --warn-glow: var(--world-day-warn-glow);
+  --coral: var(--world-day-coral);
+  --coral-ink: var(--world-day-coral-ink);
+  --coral-glow: var(--world-day-coral-glow);
+  --positive: var(--world-day-positive);
+  --positive-ink: var(--world-day-positive-ink);
+  --positive-glow: var(--world-day-positive-glow);
+  --apex: var(--world-day-apex);
+  --apex-ink: var(--world-day-apex-ink);
+  --apex-glow: var(--world-day-apex-glow);
+  --crest: var(--world-day-crest);
+  --crest-ink: var(--world-day-crest-ink);
+  --crest-glow: var(--world-day-crest-glow);
+  --role-commodore: var(--world-day-commodore);
+  --role-commodore-ink: var(--world-day-commodore-ink);
+  --id-amber: var(--world-day-ink-amber);
+  --id-teal: var(--world-day-ink-teal);
+  --id-cerulean: var(--world-day-ink-cerulean);
+  --id-indigo: var(--world-day-ink-indigo);
+  --id-crimson: var(--world-day-ink-crimson);
+  --id-moss: var(--world-day-ink-moss);
+  --id-plum: var(--world-day-ink-plum);
+  --id-rose: var(--world-day-ink-rose);
+  --provider-claude: var(--world-day-provider-claude);
+  --provider-codex: var(--world-day-provider-codex);
+  --provider-antigravity: var(--world-day-provider-antigravity);
+  --provider-anthropic: var(--world-day-provider-anthropic);
+  --identity-admiral-star-ink: var(--world-day-ink-amber);
+  --admiral-composer-line: var(--admiral-line-day);
+  --admiral-composer-line-lit: var(--admiral-line-day-lit);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-drawer {
+  color-scheme: dark;
+  --surface-panel: var(--world-sunset-kit-bubble-face);
+  --surface-panel-raised: var(--world-sunset-kit-bubble-face);
+  --surface-capsule: var(--world-sunset-kit-composer-face);
+  --surface-round-control: var(--world-sunset-kit-composer-face);
+  --aurora: var(--world-sunset-aurora);
+  --aurora-deep: var(--world-sunset-aurora-deep);
+  --aurora-glow: var(--world-sunset-aurora-glow);
+  --warn: var(--world-sunset-warn);
+  --warn-glow: var(--world-sunset-warn-glow);
+  --coral: var(--world-sunset-coral);
+  --coral-ink: var(--world-sunset-coral-ink);
+  --coral-glow: var(--world-sunset-coral-glow);
+  --positive: var(--world-sunset-positive);
+  --positive-ink: var(--world-sunset-positive-ink);
+  --positive-glow: var(--world-sunset-positive-glow);
+  --apex: var(--world-sunset-apex);
+  --apex-ink: var(--world-sunset-apex-ink);
+  --apex-glow: var(--world-sunset-apex-glow);
+  --crest: var(--world-sunset-crest);
+  --crest-ink: var(--world-sunset-crest-ink);
+  --crest-glow: var(--world-sunset-crest-glow);
+  --role-commodore: var(--world-sunset-commodore);
+  --role-commodore-ink: var(--world-sunset-commodore-ink);
+  --id-amber: var(--world-sunset-ink-amber);
+  --id-teal: var(--world-sunset-ink-teal);
+  --id-cerulean: var(--world-sunset-ink-cerulean);
+  --id-indigo: var(--world-sunset-ink-indigo);
+  --id-crimson: var(--world-sunset-ink-crimson);
+  --id-moss: var(--world-sunset-ink-moss);
+  --id-plum: var(--world-sunset-ink-plum);
+  --id-rose: var(--world-sunset-ink-rose);
+  --provider-claude: var(--world-sunset-provider-claude);
+  --provider-codex: var(--world-sunset-provider-codex);
+  --provider-antigravity: var(--world-sunset-provider-antigravity);
+  --provider-anthropic: var(--world-sunset-provider-anthropic);
+  --identity-admiral-star-ink: var(--identity-admiral-star);
+  --admiral-composer-line: var(--admiral-line-night);
+  --admiral-composer-line-lit: var(--admiral-line-night-lit);
+}
+
+.the-world-root[data-sky-phase="night"] .the-world-drawer {
+  color-scheme: dark;
+  --surface-panel: var(--world-night-kit-bubble-face);
+  --surface-panel-raised: var(--world-night-kit-bubble-face);
+  --surface-capsule: var(--world-night-kit-composer-face);
+  --surface-round-control: var(--world-night-kit-composer-face);
+  --aurora: var(--world-night-aurora);
+  --aurora-deep: var(--world-night-aurora-deep);
+  --aurora-glow: var(--world-night-aurora-glow);
+  --warn: var(--world-night-warn);
+  --warn-glow: var(--world-night-warn-glow);
+  --coral: var(--world-night-coral);
+  --coral-ink: var(--world-night-coral-ink);
+  --coral-glow: var(--world-night-coral-glow);
+  --positive: var(--world-night-positive);
+  --positive-ink: var(--world-night-positive-ink);
+  --positive-glow: var(--world-night-positive-glow);
+  --apex: var(--world-night-apex);
+  --apex-ink: var(--world-night-apex-ink);
+  --apex-glow: var(--world-night-apex-glow);
+  --crest: var(--world-night-crest);
+  --crest-ink: var(--world-night-crest-ink);
+  --crest-glow: var(--world-night-crest-glow);
+  --role-commodore: var(--world-night-commodore);
+  --role-commodore-ink: var(--world-night-commodore-ink);
+  --id-amber: var(--world-night-ink-amber);
+  --id-teal: var(--world-night-ink-teal);
+  --id-cerulean: var(--world-night-ink-cerulean);
+  --id-indigo: var(--world-night-ink-indigo);
+  --id-crimson: var(--world-night-ink-crimson);
+  --id-moss: var(--world-night-ink-moss);
+  --id-plum: var(--world-night-ink-plum);
+  --id-rose: var(--world-night-ink-rose);
+  --provider-claude: var(--world-night-provider-claude);
+  --provider-codex: var(--world-night-provider-codex);
+  --provider-antigravity: var(--world-night-provider-antigravity);
+  --provider-anthropic: var(--world-night-provider-anthropic);
+  --identity-admiral-star-ink: var(--identity-admiral-star);
+  --admiral-composer-line: var(--admiral-line-night);
+  --admiral-composer-line-lit: var(--admiral-line-night-lit);
+}

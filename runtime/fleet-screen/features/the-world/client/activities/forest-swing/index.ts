@@ -19,7 +19,7 @@ import type {
   WorldRideHandle,
 } from "../activity-contract.js";
 import { playMushroomBoing, playSwingBell, playVineGrab, playVineRelease, playVineSnap } from "./audio.js";
-import { SWING_CONTROLS, SWING_NAME, SWING_PROMPT, SWING_TOAST, swingKeys, swingProgress, swingResult, swingTiers } from "./copy.js";
+import { SWING_CONTROLS, SWING_NAME, SWING_PROMPT, SWING_TOAST, swingProgress, swingResult, swingTiers } from "./copy.js";
 import { FOREST_SWING_ACTIVITY_ID, FOREST_SWING_RIDE_ID, SWING_STAGES } from "./course.js";
 import { createSwingSim, type SwingSim } from "./sim.js";
 import { createForestSwingStage, type SwingVisual } from "./stage.js";
@@ -92,7 +92,6 @@ function launch(tier: WorldChallengeTier, ctx: WorldActivityActionContext): bool
 
   const ride: WorldRideHandle = {
     id: FOREST_SWING_RIDE_ID,
-    getBannerText: () => swingKeys(sim),
     step(input) {
       const events = sim.step(input.dt, { push: Math.sign(input.forward), releaseEdge: input.actionEdge });
       if (events.grabbed) {

@@ -60,23 +60,22 @@ export const BUBBLE_PLAY_COPY = {
   spotPrompt: { ko: "E · 비눗방울 불기", en: "E · Blow Bubbles" },
   title: { ko: "비눗방울 놀이", en: "Soap Bubbles" },
   solutionLabel: { ko: "비눗방울 용액", en: "Bubble Solution" },
-  blowButton: { ko: "비눗방울 불기", en: "Blow Bubbles" },
+  blowButton: { ko: "불기", en: "Blow" },
   refillButton: { ko: "병에서 담기", en: "Scoop Solution" },
   refillShort: { ko: "담기", en: "Refill" },
-  closeButton: { ko: "그만하기", en: "Done" },
   emptyHint: {
     ko: "용액을 다 썼어요. 농장 병에서 새로 담아 불어 보세요.",
     en: "All used up. Scoop fresh bubble solution from the farm jar.",
   },
   readyHint: {
-    ko: "불면 쉬는 몽글이 달려와 반짝이는 방울을 쫓아요.",
+    ko: "불면 쉬는 몽글이 달려와요.",
     en: "Blow bubbles to see resting monggles chase them.",
   },
   noRestingHint: {
     ko: "지금은 몽글들이 모두 바빠서 방울만 둥실 떠요.",
     en: "Everyone is busy right now, so only the bubbles drift by.",
   },
-  bestLabel: { ko: "최고 톡톡", en: "Best Pops" },
+  bestLabel: { ko: "최고 기록", en: "Best" },
   capRejected: {
     ko: "소지품 칸이 가득 차 더 담지 못했어요.",
     en: "Item storage is full; couldn't scoop more.",
@@ -99,7 +98,7 @@ export function formatSolutionCount(count: number, locale: ConsoleLocale | undef
   if (locale === "en") {
     return `${count} left`;
   }
-  return `${count}회`;
+  return `용액 ${count}번`;
 }
 
 export function formatChasingStatus(chasingCount: number, poppedInBurst: number, locale: ConsoleLocale | undefined): string {
@@ -107,8 +106,8 @@ export function formatChasingStatus(chasingCount: number, poppedInBurst: number,
     const chasePart = chasingCount === 1
       ? "1 resting monggle chasing"
       : `${chasingCount} resting monggles chasing`;
-    return poppedInBurst > 0 ? `${chasePart} · ${poppedInBurst} popped` : chasePart;
+    return poppedInBurst > 0 ? `${chasePart}, ${poppedInBurst} popped` : chasePart;
   }
   const chasePart = `쉬는 몽글 ${chasingCount}명이 쫓고 있어요`;
-  return poppedInBurst > 0 ? `${chasePart} · ${poppedInBurst}개 톡!` : chasePart;
+  return poppedInBurst > 0 ? `${chasePart}. ${poppedInBurst}개 톡!` : chasePart;
 }

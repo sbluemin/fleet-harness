@@ -1,4 +1,7 @@
 import { createElement } from "react";
+
+import { REGION_PLACEMENTS } from "../../engine/regions/region-layout.js";
+import { requestWorldTeleport } from "../../world-store.js";
 import type {
   WorldActivityActionContext,
   WorldActivityDefinition,
@@ -117,6 +120,25 @@ async function handleHarvestPatch(
   }
 }
 
+/** 지금 피어 있는 버섯 가운데 가장 가까운 자리. 아직 못 만난 것이 있으면 그것부터 고른다. */
+function nearestReadyPatch(ctx: WorldActivityActionContext): { readonly x: number; readonly z: number } | null {
+  const origin = REGION_PLACEMENTS.springs;
+  const night = isMushroomNight(ctx.nightFactor, ctx.timeMode);
+  let best: { readonly x: number; readonly z: number } | null = null;
+  let bestScore = Infinity;
+  for (const patch of MUSHROOM_PATCHES) {
+    const species = MUSHROOM_SPECIES_BY_SLUG[patch.slug];
+    if (!isPatchReady(patch.id) || (species.nightOnly && !night)) continue;
+    const at = { x: origin.x + patch.lx, z: origin.z + patch.lz };
+    const score = Math.hypot(at.x - ctx.playerX, at.z - ctx.playerZ) + (ctx.storage.getRecord(species.codexRecordId) > 0 ? 1e6 : 0);
+    if (score < bestScore) {
+      best = at;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 function MushroomCodexOverlay({ session, ctx, onClose }: WorldActivityOverlayProps) {
   const rawHighlight =
     session.payload && typeof session.payload === "object"
@@ -127,10 +149,13 @@ function MushroomCodexOverlay({ session, ctx, onClose }: WorldActivityOverlayPro
       ? (rawHighlight as MushroomSlug)
       : null;
 
+  const nearest = nearestReadyPatch(ctx);
   return createElement(MushroomCodexOverlayView, {
     locale: ctx.locale,
-    nightFactor: ctx.nightFactor,
-    timeMode: ctx.timeMode,
+    onSeek: nearest ? () => {
+      onClose();
+      requestWorldTeleport(nearest.x, nearest.z, { lookAtX: nearest.x, lookAtZ: nearest.z });
+    } : undefined,
     getItemCount: ctx.storage.getItemCount,
     getRecord: ctx.storage.getRecord,
     highlightSlug,

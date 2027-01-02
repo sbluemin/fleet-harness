@@ -1,0 +1,76 @@
+/* 항해 수첩과 조작 안내. 틀, 줄, 칸은 `kit/world-kit.css`의 것을 쓴다. */
+
+/* ── 스탬프: 소품이 열리는 길과 찍힌 도장 ── */
+.twk-books-track { display: flex; align-items: center; margin: 4px 8px 16px; padding: 0; list-style: none; }
+.twk-books-track > li { display: flex; flex: 1; align-items: center; min-width: 0; }
+.twk-books-track > li > span { display: flex; flex: none; flex-direction: column; align-items: center; gap: 2px; width: 84px; font-size: var(--t-sm); font-weight: var(--weight-bold); }
+.twk-books-track img { display: block; width: 48px; height: 48px; }
+.twk-books-track > li:not(.is-open) img { opacity: 0.45; filter: grayscale(1); }
+.twk-books-stretch { display: block; flex: 1; height: 4px; overflow: hidden; border-radius: 2px; background: var(--twk-wash2); }
+.twk-books-stretch > i { display: block; height: 100%; background: var(--twk-star2); }
+.twk-books-stamps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.twk-books-stamps > li { display: flex; flex-direction: column; align-items: center; padding: 14px 8px 12px; text-align: center; word-break: keep-all; }
+.twk-books-seal { display: grid; place-items: center; width: 84px; height: 84px; margin-bottom: 8px; border: 2px dashed var(--twk-line); border-radius: 50%; color: var(--twk-ink3); }
+.twk-books-stamps > .is-got > .twk-books-seal {
+  border: 3px double currentColor;
+  background: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250) / 10%);
+  color: oklch(var(--twk-tone-l) var(--twk-tone-c) var(--twk-h, 250));
+  transform: rotate(var(--twk-books-tilt, 0deg));
+}
+
+/* ── 어류 ── */
+.twk-books-waters { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; flex-shrink: 1; }
+.twk .twk-det > p { word-break: keep-all; }
+
+/* ── 놀이: 오늘의 출항 셋과 나머지 ── */
+.twk-books-sailings { display: grid; flex: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 20px 8px; }
+.twk .twk-books-sailings > button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 96px;
+  padding: 14px;
+  overflow: hidden;
+  border-radius: var(--twk-r2, 12px);
+  background: linear-gradient(160deg,
+    oklch(var(--world-voyage-card-l1) var(--world-voyage-card-c1) var(--twk-books-from, 235)),
+    oklch(var(--world-voyage-card-l2) var(--world-voyage-card-c2) var(--twk-books-to, 262)));
+  color: white;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 35%);
+  cursor: var(--tw-cursor-pointer, pointer);
+  transition: filter var(--twk-go, 160ms);
+}
+.twk .twk-books-sailings > button:hover { filter: brightness(1.06); }
+.twk-books-sailings b { font-size: var(--t-lg); }
+.twk-books-sailings .the-world-icon { position: absolute; top: 10px; right: 10px; }
+.twk-books-plays { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; }
+.twk .twk-books-plays .twk-row { min-height: 40px; cursor: var(--tw-cursor-pointer, pointer); }
+.twk-books-plays .twk-acts { flex: none; justify-content: flex-end; min-width: 48px; }
+
+/* ── 조작 안내: 읽고 찾는 자리라 눌리는 줄을 만들지 않는다 ── */
+.twk-books-guide { width: 720px; max-width: 100%; max-height: 100%; }
+.twk-books-guide .twk-field { flex: 0 1 220px; }
+.twk-books-guide .twk-field .twk-btn { margin-right: -8px; }
+.twk-books-keys { columns: 2; column-gap: 24px; padding: 0 8px; }
+.twk-books-keys > section { break-inside: avoid; margin-bottom: 14px; }
+.twk-books-keys .twk-cap { padding-inline: 0; }
+.twk-books-keys li { display: flex; align-items: center; gap: 4px; min-height: 30px; }
+.twk-books-keys li > span { flex: 1; word-break: keep-all; }
+.twk-books-guide .twk-body > p { padding: 24px 8px; }
+
+
+@container world-stage (max-width: 900px) {
+  .twk-books-seal { width: 64px; height: 64px; }
+  .twk-books-seal .the-world-icon { width: 26px; height: 26px; }
+  .twk-books-stamps > li { padding: 8px 4px; }
+  .twk .twk-books-sailings > button { min-height: 76px; padding: 10px 12px; }
+  .twk .twk-books-waters .twk-btn { padding: 0 5px; }
+  .twk-books-fishes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@container world-stage (max-width: 640px) {
+  .twk-books-stamps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .twk-books-plays { grid-template-columns: minmax(0, 1fr); }
+  .twk-books-keys { columns: 1; }
+}

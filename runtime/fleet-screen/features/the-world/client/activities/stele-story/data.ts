@@ -114,7 +114,7 @@ export const STELE_CHAPTERS: readonly SteleChapterSpec[] = [
     icon: "scroll",
     tone: "amber",
     prompt: { ko: "E · 첫 번째 비석 문양 읽기", en: "E · Read the First Stele Glyph" },
-    title: { ko: "제1장 · 쌍둥이 뿌리의 문", en: "Chapter I · Gate of Twin Roots" },
+    title: { ko: "제1장. 쌍둥이 뿌리의 문", en: "Chapter I. Gate of Twin Roots" },
     locationLabel: { ko: "비석터 남서쪽 비석", en: "Southwest Stele" },
     glyphName: { ko: "뿌리 문양", en: "Root Sigil" },
     verse: {
@@ -138,7 +138,7 @@ export const STELE_CHAPTERS: readonly SteleChapterSpec[] = [
     icon: "scroll",
     tone: "amber",
     prompt: { ko: "E · 두 번째 비석 문양 읽기", en: "E · Read the Second Stele Glyph" },
-    title: { ko: "제2장 · 반쯤 열린 돌문", en: "Chapter II · The Half-Open Arch" },
+    title: { ko: "제2장. 반쯤 열린 돌문", en: "Chapter II. The Half-Open Arch" },
     locationLabel: { ko: "비석터 남쪽 큰 비석", en: "Tall Southern Stele" },
     glyphName: { ko: "아치 문양", en: "Keystone Sigil" },
     verse: {
@@ -162,7 +162,7 @@ export const STELE_CHAPTERS: readonly SteleChapterSpec[] = [
     icon: "sparkle",
     tone: "teal",
     prompt: { ko: "E · 세 번째 비석 문양 읽기", en: "E · Read the Third Stele Glyph" },
-    title: { ko: "제3장 · 이끼 길의 작은 등불", en: "Chapter III · Lanterns of Glowmoss" },
+    title: { ko: "제3장. 이끼 길의 작은 등불", en: "Chapter III. Lanterns of Glowmoss" },
     locationLabel: { ko: "비석터 동쪽 비석", en: "Eastern Stele" },
     glyphName: { ko: "등불 문양", en: "Lantern Sigil" },
     verse: {
@@ -186,7 +186,7 @@ export const STELE_CHAPTERS: readonly SteleChapterSpec[] = [
     icon: "scroll",
     tone: "moss",
     prompt: { ko: "E · 네 번째 비석 문양 읽기", en: "E · Read the Fourth Stele Glyph" },
-    title: { ko: "제4장 · 탑 꼭대기의 씨앗", en: "Chapter IV · Seed Atop the Tower" },
+    title: { ko: "제4장. 탑 꼭대기의 씨앗", en: "Chapter IV. Seed Atop the Tower" },
     locationLabel: { ko: "비석터 북서쪽 낮은 비석", en: "Low Northwest Stele" },
     glyphName: { ko: "탑과 잎 문양", en: "Spire Sigil" },
     verse: {
@@ -210,7 +210,7 @@ export const STELE_CHAPTERS: readonly SteleChapterSpec[] = [
     icon: "scroll",
     tone: "cerulean",
     prompt: { ko: "E · 다섯 번째 비석 문양 읽기", en: "E · Read the Fifth Stele Glyph" },
-    title: { ko: "제5장 · 잠든 이에게 남긴 글", en: "Chapter V · Words for the Sleeper" },
+    title: { ko: "제5장. 잠든 이에게 남긴 글", en: "Chapter V. Words for the Sleeper" },
     locationLabel: { ko: "비석터 북쪽 비석", en: "Northern Stele" },
     glyphName: { ko: "바람결 문양", en: "Windwave Sigil" },
     verse: {
@@ -234,7 +234,7 @@ export const STELE_CHAPTERS: readonly SteleChapterSpec[] = [
     icon: "sparkle",
     tone: "brass",
     prompt: { ko: "E · 돌 수호상의 마지막 문양 읽기", en: "E · Read the Guardian's Final Glyph" },
-    title: { ko: "제6장 · 잠든 돌 수호상의 축복", en: "Chapter VI · Blessing of the Sleeping Guardian" },
+    title: { ko: "제6장. 잠든 돌 수호상의 축복", en: "Chapter VI. Blessing of the Sleeping Guardian" },
     locationLabel: { ko: "북쪽 아치 너머 돌 수호상", en: "Sleeping Stone Guardian" },
     glyphName: { ko: "수호의 별 문양", en: "Guardian Star Sigil" },
     verse: {
