@@ -97,9 +97,12 @@ interface MobileSettingsGroup {
   readonly note?: string;
 }
 
-/** A detail screen was reached from the list here, so its Back retraces that step. */
+/**
+ * A detail screen was reached from the list here, so its Back retraces that step. The value is the page load that pushed it:
+ * history state survives a reload, but the guard entry then sits directly below and popping onto it would bounce forever.
+ */
 interface MobileSettingsLocationState {
-  readonly mobileSettingsEntry?: true;
+  readonly mobileSettingsEntry?: number;
 }
 
 /** 현재 `/objectives` 위치(목적지·열린 Objective 쿼리)를 기억한 채 전체 화면 `/settings`를 연다. */
@@ -207,7 +210,7 @@ export function MobileSettingsPage() {
 
   const pluginSections = useMemo(() => collectPluginSettingsSections(registry.providers, locale, t, "mobile"), [registry.providers, locale, t]);
   const open = (id: MobileSectionId) => {
-    const entry: MobileSettingsLocationState = { mobileSettingsEntry: true };
+    const entry: MobileSettingsLocationState = { mobileSettingsEntry: performance.timeOrigin };
     navigate({ pathname: "/settings", search: `?section=${encodeURIComponent(id)}` }, { state: entry });
   };
   const groups = buildMobileSettingsGroups({ state, displayState: displaySettings.state, displaySavingFields: displaySettings.savingFields, appearance, version: consoleState.version, update: { available: consoleState.updateAvailable, latestVersion: consoleState.latestVersion, open: () => { if (lead) openMobileUpdateSheet(lead); } }, pluginSections, t, locale });
@@ -225,7 +228,7 @@ export function MobileSettingsPage() {
   const close = () => {
     // Popping is only correct when the entry above is this list. A direct load or a reload has no
     // such entry, and popping there would leave the Console entirely.
-    if ((location.state as MobileSettingsLocationState | null)?.mobileSettingsEntry) { navigate(-1); return; }
+    if ((location.state as MobileSettingsLocationState | null)?.mobileSettingsEntry === performance.timeOrigin) { navigate(-1); return; }
     // Direct entry from outside /settings (routing pool, More cards) returns to the caller in one step.
     if (consumeMobileSettingsReturn() !== null) { navigate(-1); return; }
     navigate({ pathname: "/settings", search: "" }, { replace: true });
