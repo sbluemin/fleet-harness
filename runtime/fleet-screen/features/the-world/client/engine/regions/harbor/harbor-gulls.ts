@@ -1,51 +1,21 @@
-import { BufferAttribute, BufferGeometry, Group, Mesh } from "three";
-import type { Color, Material } from "three";
+import { DynamicDrawUsage, Group, InstancedMesh, Matrix4, Object3D, Sphere } from "three";
+
+import { brookLifeGeometry, createBrookLifeMaterial } from "../../brook-life-models.js";
 import type { RegionFrame } from "../region-contract.js";
-import { createPaintKit } from "./harbor-paint.js";
-import type { PaintKit } from "./harbor-paint.js";
+import { PIER_PILES, PIER_Y, QUAY_Y } from "./harbor-ground.js";
 
-const WHITE = 0xfffdf6;
-const GREY = 0x9fb4c6;
-const BEAK = 0xf5a623;
-
-/** 부두 말뚝과 지붕에 앉은 갈매기. 머리는 +z를 본다. */
-export function drawPerchedGull(kit: PaintKit): void {
-  kit.ball(WHITE, [0, 0.27, 0], [0.27, 0.27, 0.5], 8, [-0.22, 0, 0]);
-  kit.ball(GREY, [0, 0.31, -0.07], [0.31, 0.2, 0.5], 8, [-0.16, 0, 0]);
-  kit.ball(WHITE, [0, 0.49, 0.2], [0.21, 0.21, 0.22], 8);
-  kit.cone(BEAK, [0, 0.47, 0.36], 0.045, 0.17, 5, [Math.PI / 2, 0, 0]);
-  for (const side of [-1, 1]) {
-    kit.ball(0x26313d, [side * 0.08, 0.52, 0.27], [0.04, 0.04, 0.04], 4);
-    kit.rod(BEAK, [side * 0.06, 0, 0], [side * 0.06, 0.18, 0], 0.014, 3);
-  }
+function onPile(x: number, z: number, yaw: number) {
+  const pile = PIER_PILES.reduce((nearest, p) =>
+    Math.hypot(p.x - x, p.z - z) < Math.hypot(nearest.x - x, nearest.z - z) ? p : nearest,
+  );
+  return { x: pile.x, y: pile.y + pile.height / 2, z: pile.z, yaw };
 }
 
-function createFlyingGull(): BufferGeometry {
-  const kit = createPaintKit();
-  kit.ball(WHITE, [0, 0, 0], [0.26, 0.24, 0.78], 8);
-  kit.ball(WHITE, [0, 0.07, 0.37], [0.2, 0.2, 0.22], 7);
-  kit.cone(BEAK, [0, 0.05, 0.54], 0.045, 0.18, 5, [Math.PI / 2, 0, 0]);
-  kit.cone(WHITE, [0, 0, -0.48], 0.13, 0.32, 4, [-Math.PI / 2, 0, 0]);
-  // 팔꿈치에서 꺾인 날개. 바깥쪽일수록 크게 오르내린다.
-  for (const side of [-1, 1]) {
-    const rows = [[0.06, 0.18, -0.17, 0.05], [0.55, 0.26, -0.10, 0.17], [1.15, 0.03, -0.24, 0.10]] as const;
-    const positions: number[] = [];
-    for (const [x, front, back, y] of rows) positions.push(side * x, y, front, side * x, y, back);
-    const top = side > 0 ? [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5] : [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4];
-    const geo = new BufferGeometry();
-    geo.setAttribute("position", new BufferAttribute(new Float32Array([...positions, ...positions]), 3));
-    geo.setIndex([...top, ...top.map((_, i) => 6 + top[i - (i % 3) + (2 - (i % 3))]!)]);
-    geo.computeVertexNormals();
-    kit.geometry(geo, (p, _n, out: Color) => out.setHex(Math.abs(p.x) > 0.9 ? 0x55677a : GREY), undefined, undefined, undefined,
-      (p) => [0, 0, Math.abs(p.x) ** 1.5 * 0.36]);
-  }
-  return kit.build();
-}
-
-export interface GullFlock {
-  readonly root: Group;
-  update(frame: RegionFrame): void;
-}
+const PERCHES = [
+  onPile(12.9, -27.72, 0.6), onPile(35.2, -32.28, 2.6), onPile(69.6, -38.08, 1.2), onPile(23.48, -16.6, 2.1),
+  { x: -7.9, y: QUAY_Y + 1.95, z: -51.3, yaw: 1.4 },
+  { x: 57.8, y: PIER_Y + 1.6, z: -37, yaw: 2.0 },
+];
 
 const ROUTES = [
   { x: 30, z: -34, r: 22, y: 9, speed: 0.24 },
@@ -56,30 +26,79 @@ const ROUTES = [
   { x: 66, z: 10, r: 34, y: 17, speed: 0.15 },
 ] as const;
 
-export function createGullFlock(material: Material, still: () => boolean): GullFlock {
+interface GullGround {
+  perches: readonly { x: number; y: number; z: number; yaw: number }[];
+  routes: readonly { x: number; y: number; z: number; r: number; speed: number }[];
+}
+
+export function createGullFlock(still: () => boolean, ground: GullGround = { perches: PERCHES, routes: ROUTES }) {
+  const { perches, routes } = ground;
   const root = new Group();
-  const geometry = createFlyingGull();
-  const gulls = ROUTES.map(() => {
-    const mesh = new Mesh(geometry, material);
-    mesh.rotation.order = "YXZ";
-    root.add(mesh);
+  const material = createBrookLifeMaterial({ roughness: 0.72 }, 0);
+  const pose = new Object3D();
+  const perched = new InstancedMesh(brookLifeGeometry("gull-perched"), material, perches.length);
+  perched.name = "gull-perched";
+  perched.castShadow = perched.receiveShadow = true;
+  // 파일을 기다릴 때도 빈 도형 기준으로 경계가 굳지 않도록 직접 정한다.
+  const perchBounds = new Sphere();
+  pose.scale.setScalar(1.1);
+  perches.forEach(({ x, y, z, yaw }, i) => {
+    pose.position.set(x, y, z);
+    pose.rotation.set(0, yaw, 0);
+    pose.updateMatrix();
+    perched.setMatrixAt(i, pose.matrix);
+    perchBounds.expandByPoint(pose.position);
+  });
+  perched.instanceMatrix.needsUpdate = true;
+  perchBounds.radius += 1;
+  perched.boundingSphere = perchBounds;
+
+  const flight = new Group();
+  const bounds = new Sphere();
+  const wing = new Matrix4();
+  const world = new Matrix4();
+  const parts = (["gull-flight", "gull-left", "gull-right"] as const).map((name) => {
+    const mesh = new InstancedMesh(brookLifeGeometry(name), material, routes.length);
+    mesh.name = name;
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    mesh.boundingSphere = bounds;
+    flight.add(mesh);
     return mesh;
   });
+  pose.scale.setScalar(1.15);
+  root.add(perched, flight);
   return {
     root,
-    update({ elapsed, rain, night }) {
+    dispose() {
+      // brookLifeGeometry의 공유 표시 때문에 장면 순회가 건너뛴 도형만 직접 놓는다.
+      perched.geometry.dispose();
+      for (const mesh of parts) mesh.geometry.dispose();
+    },
+    update({ elapsed, rain, night, cameraX, cameraZ }: RegionFrame) {
+      // 난간이 사라지기 전에 함께 감춘다. 먼 야간 부두는 그리기 호출도 남기지 않는다.
+      perched.visible = perches.some(p => (p.x - cameraX) ** 2 + (p.z - cameraZ) ** 2 < 68 ** 2);
+      flight.visible = rain < 0.6 && night < 0.75;
+      if (!flight.visible) return;
       const t = still() ? 0 : elapsed;
-      // 비가 세거나 밤이 깊으면 새들은 쉰다.
-      root.visible = rain < 0.6 && night < 0.75;
-      if (!root.visible) return;
-      gulls.forEach((mesh, i) => {
-        const route = ROUTES[i]!;
+      bounds.makeEmpty();
+      routes.forEach((route, i) => {
         const a = t * route.speed + i * 1.9;
         const dir = Math.sign(route.speed);
-        mesh.position.set(route.x + Math.cos(a) * route.r, route.y + Math.sin(t * 0.4 + i) * 1.3, route.z + Math.sin(a) * route.r * 0.8);
-        mesh.rotation.set(0, Math.atan2(-Math.sin(a) * dir, Math.cos(a) * dir), dir * 0.3);
-        mesh.scale.setScalar(1.15);
+        pose.position.set(route.x + Math.cos(a) * route.r, route.y + Math.sin(t * 0.4 + i) * 1.3, route.z + Math.sin(a) * route.r * 0.8);
+        pose.rotation.set(0, Math.atan2(-Math.sin(a) * dir, Math.cos(a) * dir), dir * 0.3, "YXZ");
+        pose.updateMatrix();
+        bounds.expandByPoint(pose.position);
+        parts[0]!.setMatrixAt(i, pose.matrix);
+        // 활공 중에는 날갯짓을 줄인다. 날개 원점은 양쪽 어깨에 둔다.
+        const amplitude = 0.22 + 0.18 * Math.sin(t * 0.78 + i);
+        const flap = Math.sin(t * 6.2 + i * 2.1) * amplitude;
+        for (let side = -1; side <= 1; side += 2) {
+          wing.makeRotationZ(side * flap).setPosition(side * 0.075, 0.045, 0.02);
+          parts[side < 0 ? 1 : 2]!.setMatrixAt(i, world.multiplyMatrices(pose.matrix, wing));
+        }
       });
+      bounds.radius += 1.5;
+      for (const mesh of parts) mesh.instanceMatrix.needsUpdate = true;
     },
   };
 }

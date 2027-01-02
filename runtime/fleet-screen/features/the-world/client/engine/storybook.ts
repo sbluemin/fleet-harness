@@ -27,6 +27,7 @@ function sharedAtlas(path: string, anisotropy: number): (material: Material) => 
 
 /** 정점 색 위에 목재·돌·천 등의 결을 더한다. */
 const acquireStorybookAtlas = sharedAtlas("scene/storybook.jpg", 4);
+export const acquireWildlifeAtlas = sharedAtlas("scene/wildlife.webp", 2);
 export const acquireSpraysAtlas = sharedAtlas("scene/sprays.webp", 1);
 
 export function applyStorybookAtlas(material: MeshStandardMaterial): void {

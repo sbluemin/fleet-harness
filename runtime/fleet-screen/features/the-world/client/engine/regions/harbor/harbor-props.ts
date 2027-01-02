@@ -3,7 +3,6 @@ import type { Color, Vector3 } from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import dune from "./dune.json";
 import { drawBeachedBoat } from "./harbor-boats.js";
-import { drawPerchedGull } from "./harbor-gulls.js";
 import {
   ANCHOR,
   BRIDGE,
@@ -410,16 +409,11 @@ export function createWharfGeometry(ground: GroundAt): BufferGeometry {
   kit.cylinder(IRON, [69.2, PIER_Y + 0.55, -28.6], 0.05, 0.12, 1.1, 6);
   kit.cylinder(YELLOW, [69.2, PIER_Y + 1.22, -28.6], 0.13, 0.09, 0.8, 8, [0, 0, -1.35]);
 
-  // 구명환과 갈매기.
+  // 구명환.
   for (const [x, z] of [[30, -27.95], [56.1, -34.5]] as const) {
     kit.ring(CORAL, [x, PIER_Y + 1.35, z + 0.1], 0.33, 0.09, [0, 0, 0], 14);
     kit.cylinder(WOOD, [x, PIER_Y + 0.8, z], 0.06, 0.07, 1.6, 6);
   }
-  const perches: readonly (readonly [number, number, number, number])[] = [
-    [12.9, 1.45, -27.72, 0.6], [35.2, 1.45, -32.28, 2.6], [69.6, 1.45, -38.08, 1.2], [23.48, 1.45, -16.6, 2.1],
-    [-7.9, QUAY_Y + 1.95, -51.3, 1.4], [57.8, PIER_Y + 1.6, -37, 2.0],
-  ];
-  for (const [x, y, z, yaw] of perches) kit.frame(x, y, z, yaw, () => drawPerchedGull(kit), 1.1);
   drawBridge(kit);
   return kit.build();
 }

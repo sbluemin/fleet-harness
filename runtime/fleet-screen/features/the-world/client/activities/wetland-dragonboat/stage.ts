@@ -200,7 +200,9 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
     oars.castShadow = true;
     frogs = instances(loaded.frog, materials.lacquer, SEATS.length * rivals.length);
     const tint = new Color();
-    for (let i = 0; i < frogs.count; i += 1) frogs.setColorAt(i, tint.setHSL(0.2 + ((i * 5) % 8) * 0.03, 0.28, 0.86));
+    // 한 배 안에서도 연두·청록·황금빛 등이 번갈아 보이게 한다.
+    const frogTints = [0xffffbc, 0x86faff, 0xffce91, 0xb3ebcc, 0x8acbff, 0xffeab2, 0xafff9d, 0xcfdbff];
+    for (let i = 0; i < frogs.count; i += 1) frogs.setColorAt(i, tint.setHex(frogTints[i % frogTints.length]!));
     buoys = instances(loaded.buoy, materials.lacquer, 64);
     buoyGlow = instances(loaded.buoyGlow, materials.glow, 64);
     pads = instances(loaded.pad, materials.lacquer, 8);

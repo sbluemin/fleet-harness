@@ -5,12 +5,14 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { WORLD_FISH_SPECS, type WorldFishId } from "../../shared/world-fish-catalog.js";
 import { markSharedGeometry } from "./instanced-buckets.js";
 import { loadNavalModel } from "./regions/naval-base/load-model.js";
+import { acquireWildlifeAtlas } from "./storybook.js";
 import { worldAsset } from "../world-assets.js";
 
 type SwimmingFish = Exclude<WorldFishId, "moon_jelly" | "star_shell" | "message_bottle">;
 
 export type BrookLifePart =
   | "duck-body" | "duck-head" | "duckling-body" | "duckling-head" | "bird-body" | "bird-wing"
+  | "gull-perched" | "gull-flight" | "gull-left" | "gull-right"
   | `fish-${SwimmingFish}` | `tail-${SwimmingFish}`
   | "jelly-bell" | "jelly-core" | "jelly-tentacle" | "star-shell" | "bottle-glass" | "bottle-cargo"
   | "rod-grip" | "rod-lower" | "rod-mid" | "rod-top" | "rod-mini" | "rod-eye" | "bobber" | "bobber-pin"
@@ -66,10 +68,27 @@ export function brookLifeGeometry(part: BrookLifePart, scale = 1): BufferGeometr
 }
 
 /** 발광도 정점 무늬를 따르게 해 밤에도 비늘과 깃이 한 색으로 뭉개지지 않는다. */
-export function createBrookLifeMaterial(parameters: MeshStandardMaterialParameters): MeshStandardMaterial {
+export function createBrookLifeMaterial(parameters: MeshStandardMaterialParameters, pattern?: number): MeshStandardMaterial {
   const mat = new MeshStandardMaterial({ vertexColors: true, ...parameters });
-  mat.customProgramCacheKey = () => "the-world-brook-life";
+  // 한 장에 깃·날개·비늘 무늬를 네 벌씩 나란히 그렸다. 낚시 도구와 어획물은 정점 색만 쓴다.
+  const patterned = pattern !== undefined && typeof document !== "undefined";
+  if (patterned) mat.map = acquireWildlifeAtlas(mat);
+  mat.customProgramCacheKey = () => patterned ? "the-world-wildlife" : "the-world-brook-life";
   mat.onBeforeCompile = (shader) => {
+    if (patterned) {
+      shader.uniforms["uPattern"] = { value: pattern % 4 };
+      shader.vertexShader = `uniform float uPattern;\n${shader.vertexShader}`.replace(
+        "#include <uv_vertex>",
+        /* glsl */ `
+          #include <uv_vertex>
+          #ifdef USE_INSTANCING
+            vMapUv.x += 0.25 * float(gl_InstanceID % 4);
+          #else
+            vMapUv.x += 0.25 * uPattern;
+          #endif
+        `,
+      );
+    }
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <emissivemap_fragment>",
       "#include <emissivemap_fragment>\n totalEmissiveRadiance *= diffuseColor.rgb;",

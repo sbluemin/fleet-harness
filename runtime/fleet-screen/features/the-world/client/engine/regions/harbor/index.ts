@@ -109,11 +109,12 @@ function createNear(ctx: RegionStageContext): RegionStage {
   }
   const still = (): boolean => ctx.isReducedMotion();
   const fleet = createFleet(paint, still);
-  const gulls = createGullFlock(paint, still);
+  const gulls = createGullFlock(still);
   root.add(sea.createMesh(createNearSeaGeometry()), createTown(ctx.materials), fleet.root, gulls.root);
   plantTrees(ctx, root);
   return {
     root,
+    dispose: gulls.dispose,
     update(frame) {
       nearDrawnAt.set(ctx, frame.elapsed);
       sea.update(frame);

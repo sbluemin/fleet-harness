@@ -2,6 +2,7 @@ import {
   BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, InstancedMesh, Mesh, Object3D, ShaderMaterial, Vector3,
   type MeshStandardMaterial,
 } from "three";
+import { createBrookLifeMaterial } from "../../../brook-life-models.js";
 import { WATER_NOISE_GLSL, WATER_SURFACE_GLSL } from "../../../water-shaders.js";
 import type { SceneContext } from "../../../scene/scene-context.js";
 import { GARDEN_BRIDGE as bridge, GARDEN_ORIGIN as origin, POND, pondReach } from "./garden-layout.js";
@@ -114,7 +115,10 @@ export function createPondWater(ctx: SceneContext, plazaY: number): Mesh<BufferG
         float lip = waterWash(shore, waves);
         col = mix(col, mix(vec3(.86, .95, .92), vec3(.12, .2, .3), uNight), lip);
         col = mix(col, vec3(.72, .85, .93) * mix(1., .3, uNight), uSnow * .5);
-        gl_FragColor = vec4(col, mix(.90, .61, shallow) + .10 * fresnel);
+        // 가까이 내려다볼 때만 물 아래 비늘이 비친다. 비스듬한 반사와 먼 수면은 유지한다.
+        float clearWater = (1. - smoothstep(4., 12., range)) * smoothstep(.32, .88, facing);
+        float opacity = mix(.90, .61, shallow) + .10 * fresnel;
+        gl_FragColor = vec4(col, mix(opacity, .46, clearWater * (1. - uSnow)));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -131,15 +135,19 @@ const pose = new Object3D();
 
 /** 물에 비치는 잉어와 천천히 도는 백조. 모두 묶음 두 개로 그린다. */
 export function createPondLife(
-  ctx: SceneContext, koi: BufferGeometry, swan: BufferGeometry, material: MeshStandardMaterial, plazaY: number,
+  ctx: SceneContext, koi: BufferGeometry, swan: BufferGeometry, leaf: MeshStandardMaterial, plazaY: number,
 ): InstancedMesh[] {
   const time = ctx.core.windTimeUniform;
   const water = POND.level - plazaY;
   const cx = POND.x - origin.x;
   const cz = POND.z - origin.z;
+  // 개울과 같은 그림에서 개체별로 다른 칸을 읽는다. 예전 정원 모델은 잎과 정점 색 재질을 공유한다.
+  const patterned = koi.userData["wildlife"] && swan.userData["wildlife"];
+  const material = patterned ? createBrookLifeMaterial({ roughness: 0.72 }, 0) : leaf;
   const fish = new InstancedMesh(koi, material, KOI.length);
   const tint = new Color();
-  KOI.forEach((hex, i) => fish.setColorAt(i, tint.setHex(hex)));
+  const white = new Color(0xffffff);
+  KOI.forEach((hex, i) => fish.setColorAt(i, tint.setHex(hex).lerp(white, patterned ? 0.76 : 0)));
   const birds = new InstancedMesh(swan, material, 3);
   function swim(mesh: InstancedMesh, move: (i: number, t: number) => void): void {
     mesh.instanceMatrix.setUsage(DynamicDrawUsage);

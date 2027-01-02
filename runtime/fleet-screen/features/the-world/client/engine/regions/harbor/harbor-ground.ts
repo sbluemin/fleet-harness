@@ -39,6 +39,26 @@ export const PIER_DECKS: readonly Rect[] = [
   { x0: 38, x1: 41.4, z0: -48, z1: -32.2 },
   { x0: 56, x1: 70, z0: -38, z1: -22 },
 ];
+
+/** 부두와 갈매기가 같은 말뚝의 위치와 높이를 읽는다. */
+export const PIER_PILES = PIER_DECKS.flatMap((d) => {
+  const alongX = d.x1 - d.x0 >= d.z1 - d.z0;
+  const len = alongX ? d.x1 - d.x0 : d.z1 - d.z0;
+  const n = Math.max(2, Math.round(len / 5.4));
+  const piles = [];
+  for (let i = 0; i <= n; i += 1) {
+    for (const side of [0, 1]) {
+      const t = 0.4 + ((len - 0.8) * i) / n;
+      const x = alongX ? d.x0 + t : side ? d.x1 + 0.08 : d.x0 - 0.08;
+      const z = alongX ? (side ? d.z1 + 0.08 : d.z0 - 0.08) : d.z0 + t;
+      if (x < 0) continue;
+      const v = hash(x, z);
+      piles.push({ x, y: -0.95, z, height: 4.9 + v * 0.35, yaw: v * 6 });
+    }
+  }
+  return piles;
+});
+
 export const BRIDGE = { x: -44, halfWidth: 1.9, z0: 8, z1: 22.6, rise: 0.95 } as const;
 const BRIDGE_END_Y = 0.78;
 

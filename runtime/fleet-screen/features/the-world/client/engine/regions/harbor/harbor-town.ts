@@ -2,7 +2,7 @@ import { PlaneGeometry, type Group } from "three";
 import { createInstancedBucketBuilder, getUnitGeometries } from "../../instanced-buckets.js";
 import type { InstancedBucketBuilder } from "../../instanced-buckets.js";
 import type { RegionMaterialPalette } from "../region-contract.js";
-import { hash, HOUSES, PIER_DECKS, QUAY, QUAY_WET_X, QUAY_Y } from "./harbor-ground.js";
+import { hash, HOUSES, PIER_PILES, QUAY, QUAY_WET_X, QUAY_Y } from "./harbor-ground.js";
 import type { HouseSpec } from "./harbor-ground.js";
 import type { PaintKit } from "./harbor-paint.js";
 
@@ -242,21 +242,9 @@ function addQuay(b: InstancedBucketBuilder, m: RegionMaterialPalette): void {
 }
 
 function addPiles(b: InstancedBucketBuilder, m: RegionMaterialPalette): void {
-  for (const d of PIER_DECKS) {
-    const alongX = d.x1 - d.x0 >= d.z1 - d.z0;
-    const len = alongX ? d.x1 - d.x0 : d.z1 - d.z0;
-    const n = Math.max(2, Math.round(len / 5.4));
-    for (let i = 0; i <= n; i += 1) {
-      for (const side of [0, 1]) {
-        const t = 0.4 + ((len - 0.8) * i) / n;
-        const x = alongX ? d.x0 + t : side ? d.x1 + 0.08 : d.x0 - 0.08;
-        const z = alongX ? (side ? d.z1 + 0.08 : d.z0 - 0.08) : d.z0 + t;
-        if (x < 0) continue;
-        const v = hash(x, z);
-        b.addCylinder(m.bark, [x, -0.95, z], [0.44, 4.9 + v * 0.35, 0.44], [0, v * 6, 0], { castShadow: true });
-        b.addCylinder(m.canvas, [x, 1.36, z], [0.49, 0.16, 0.49]);
-      }
-    }
+  for (const { x, y, z, height, yaw } of PIER_PILES) {
+    b.addCylinder(m.bark, [x, y, z], [0.44, height, 0.44], [0, yaw, 0], { castShadow: true });
+    b.addCylinder(m.canvas, [x, 1.36, z], [0.49, 0.16, 0.49]);
   }
 }
 
