@@ -61,7 +61,7 @@ export const standupEn = {
   "theWorld.standup2.rounds.paused": "Paused",
   "theWorld.standup2.rounds.empty": "No TaskForces yet",
   "theWorld.standup2.rounds.emptySub": "Gather Commodores at the table to work on something together.",
-  "theWorld.standup2.rounds.warRoom": "War Room",
+  "theWorld.standup2.rounds.warRoom": "War room",
   "theWorld.standup2.rounds.create": "New TaskForce",
 
   "theWorld.standup2.dist.talk": "Talk to {name}",

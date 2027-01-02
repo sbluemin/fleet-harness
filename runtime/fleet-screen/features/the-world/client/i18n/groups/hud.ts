@@ -13,7 +13,7 @@ export const hudEn = {
   "theWorld.hud2.groupWork": "To do",
   "theWorld.hud2.groupPlay": "Play and dress up",
   "theWorld.hud2.groupScreen": "Screen",
-  "theWorld.hud2.toolDone": "Finished",
+  "theWorld.hud2.toolDone": "Results",
   "theWorld.hud2.toolRoutine": "Routines",
   "theWorld.hud2.toolDecor": "Village decor",
   "theWorld.hud2.toolFriends": "Animals",
