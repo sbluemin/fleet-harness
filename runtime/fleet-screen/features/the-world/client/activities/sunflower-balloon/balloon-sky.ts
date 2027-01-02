@@ -2,6 +2,7 @@ import {
   AdditiveBlending, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4,
   Mesh, MeshBasicMaterial, Object3D, Quaternion, RingGeometry, Vector3,
 } from "three";
+import { createBrookLifeMaterial } from "../../engine/brook-life-models.js";
 import { cloudAt, type BalloonFlight } from "./balloon-flight.js";
 import { layerAt, toWorld, windOf } from "./balloon-course.js";
 import { LAYER_COLORS } from "./balloon-hud.js";
@@ -66,11 +67,10 @@ export function createBalloonSky(
   const goal = new Mesh(beamShape, goalLight);
   root.add(beam, halo, goal);
 
-  // 새 떼
-  const matte = paint(night);
-  own(matte.material);
+  // 몸과 양쪽 날개는 같은 인스턴스 번호로 항구 갈매기와 같은 깃무늬를 고른다.
+  const plumage = own(createBrookLifeMaterial({ roughness: 0.78, emissive: 0xffffff }, 0));
   const flock = (geometry: BufferGeometry) => {
-    const mesh = own(new InstancedMesh(geometry, matte.material, GULLS * 2));
+    const mesh = own(new InstancedMesh(geometry, plumage, GULLS * 2));
     mesh.frustumCulled = false;
     root.add(mesh);
     return mesh;
@@ -80,6 +80,8 @@ export function createBalloonSky(
   const right = flock(parts.WingR);
 
   // 비구름
+  const matte = paint(night);
+  own(matte.material);
   const clouds = [0, 1].map(() => {
     const mesh = new Mesh(parts.Raincloud, matte.material);
     mesh.castShadow = true;
@@ -152,6 +154,7 @@ export function createBalloonSky(
   }
 
   function birds(flight: BalloonFlight, elapsed: number): void {
+    plumage.emissiveIntensity = 0.15 - 0.09 * night.value;
     for (let f = 0; f < 2; f += 1) {
       const group = flight.flocks[f];
       for (let i = 0; i < GULLS; i += 1) {

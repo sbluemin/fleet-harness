@@ -9,7 +9,12 @@ export function jellyMaterial(clock: { value: number }) {
     vertexShader: `
       uniform float time;
       varying vec4 tint;
+      varying vec3 bell;
+      varying float phase;
       void main() {
+        // The bell expands and contracts in the scene. Keep its canals in local space.
+        bell = position;
+        phase = modelMatrix[3].z * .57;
         vec3 p = position;
         float strand = smoothstep(0., .7, -p.y);
         p.x += .095 * strand * sin(time * 2.1 + p.y * 5. + p.z * 4.);
@@ -23,8 +28,22 @@ export function jellyMaterial(clock: { value: number }) {
       }`,
     fragmentShader: `
       varying vec4 tint;
+      varying vec3 bell;
+      varying float phase;
       void main() {
-        gl_FragColor = tint;
+        float radius = length(bell.xz);
+        float angle = atan(bell.x, bell.z + .0001);
+        float rim = smoothstep(.31, .57, radius);
+        float top = smoothstep(.0, .12, bell.y);
+        float canals = pow(.5 + .5 * cos(angle * 12. + 1.2 * sin(8. * radius + phase)), 7.);
+        float petals = abs(radius - .20 - .068 * cos(angle * 4. + phase));
+        float flower = 1. - smoothstep(.008, .03, petals);
+        float pearls = pow(.5 + .5 * cos(angle * 24. + phase), 6.)
+          * (1. - smoothstep(.005, .045, abs(bell.y - .18)));
+        vec3 hue = mix(vec3(.16,.84,.92), vec3(.93,.44,.83), .5 + .5 * sin(phase));
+        vec3 light = mix(tint.rgb, hue, .49 * top);
+        light += (hue + .38) * (.64 * flower + .67 * canals * rim + .85 * pearls) * top;
+        gl_FragColor = vec4(light, tint.a * (1. + .24 * top * (canals + pearls)));
         #include <colorspace_fragment>
       }`,
   });

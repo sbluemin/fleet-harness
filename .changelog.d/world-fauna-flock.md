@@ -4,5 +4,5 @@ branch: world/fauna-flock
 
 ### fleet-console
 #### Changed
-- Look for layered feathers on harbor gulls and individual plumage, wing and scale patterns on ducks, migrating birds, butterflies and koi in The World.
-  ko: 더 월드 항구의 갈매기에 겹겹이 깃이 돋고 오리와 철새, 나비, 비단잉어도 저마다 다른 무늬를 띱니다.
+- Watch gulls along the naval pier in The World. Birds, butterflies, koi and other wildlife now have more detailed feathers, wings and markings.
+  ko: 더 월드 해군기지 부두에서 갈매기를 만날 수 있습니다. 새와 나비, 잉어 등 동물마다 깃털과 날개, 몸의 무늬가 더 정교해졌습니다.
