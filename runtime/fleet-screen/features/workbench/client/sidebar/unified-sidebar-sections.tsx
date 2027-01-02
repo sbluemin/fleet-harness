@@ -191,14 +191,15 @@ export function UnifiedSidebarList({ list, unified, nav, rowActions }: {
       }
       // 섹션이 있으면 빈 틈에 떨어뜨린 끌기는 버린다 — 로컬 끌기와 같다. 섹션이 하나도 없을 때만 평평한 한 줄의 순서로 기록한다.
       if (sectionCount > 0) return;
-      const rest = orderedKeysRef.current.filter((key) => key !== snap.sourceKey);
-      const bounded = Math.max(0, Math.min(snap.dropIndex, rest.length));
-      if (bounded >= rest.length) {
-        const targetId = rest.at(-1);
-        if (targetId) void runRef.current({ op: "move", rowId, sectionId: null, targetId, after: true });
+      // 놓을 자리는 끄는 줄까지 낀 차례로 셌다. 그 자리의 줄 앞에 놓고, 끄는 줄 자신이면 그다음 줄 앞이다.
+      const keys = orderedKeysRef.current;
+      const targetId = keys.slice(Math.max(0, snap.dropIndex)).find((key) => key !== rowId);
+      if (!targetId) {
+        const lastId = keys.filter((key) => key !== rowId).at(-1);
+        if (lastId) void runRef.current({ op: "move", rowId, sectionId: null, targetId: lastId, after: true });
         return;
       }
-      void runRef.current({ op: "move", rowId, sectionId: null, targetId: rest[bounded]! });
+      void runRef.current({ op: "move", rowId, sectionId: null, targetId });
     };
     const onCancel = (event: PointerEvent) => {
       if (event.pointerId !== dragPointerId) return;
