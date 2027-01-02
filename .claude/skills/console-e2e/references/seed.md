@@ -1,6 +1,6 @@
 # Seed the scene you need
 
-Use `S` and `R` from the [fake-backed server](setup.md#isolate-the-console). For `objectives`, `activity`, `details`, `inbox`, `taskforce` and `ledger`, [sign it in](setup.md#fake-account-for-live-turns) before seeding. Seed a fresh slot once before navigating. Put `THEATERS` in a throwaway folder outside any repository. A changing `cwd` can make the child load unrelated project instructions.
+Use `S` and `R` from the [fake-backed server](setup.md#isolate-the-console). The `objectives`, `activity`, `details`, `inbox`, `taskforce` and `ledger` profiles need the [default fake login](setup.md#fake-account-for-live-turns). Seed a fresh slot once before navigating. Put `THEATERS` in a throwaway folder outside any repository. A changing `cwd` can make the child load unrelated project instructions.
 
 ```bash
 node "$S/seed/seed.mjs" --dir "$R/console" --profile activity --root "$THEATERS" --fake-claude-dir "$R/fake-claude"
@@ -24,9 +24,17 @@ Reusing a single-use folder grant broke a custom seed. Use `assemble(api).theate
 
 A script reran after reading the wrong ID fields. For the live `objectives` profile, read `commodores[].commodoreId` and that entry's `objectives[].objectiveId` from `seed-ids.json`.
 
+## Call the Console API
+
+Pass `METHOD /path [JSON]` to the running slot. Quote the body as one argument. Success writes the response body to stdout. An HTTP failure writes the status and full body to stderr and exits nonzero.
+
+```bash
+node "$S/console.mjs" api --run-dir "$R" POST /api/v1/commodore/list '{}'
+```
+
 ## Custom taskforces
 
-Creating a taskforce wakes its members. On the running [signed-in fake](setup.md#fake-account-for-live-turns), use `const { api } = openConsole(consoleDir)` and `const make = assemble(api)` from [lib.mjs](../scripts/seed/lib.mjs). As in [seed.mjs](../scripts/seed/seed.mjs), pass an array of Commodore ID strings from `await make.commodore(alias)` as `members`. Objective roster objects won't work. `await make.taskforce({ name, topic, members })` returns `{ taskforceId, members }`. Match that ID to `taskforces[].id` from `api("POST", "/api/v1/taskforce/list", {})` and compare the stored members. The helper echoes the input array.
+Creating a taskforce wakes its members. On the running [signed-in fake](setup.md#fake-account-for-live-turns), use `const { api } = openConsole(consoleDir)` and `const make = assemble(api)` from [lib.mjs](../scripts/seed/lib.mjs). As in [seed.mjs](../scripts/seed/seed.mjs), pass an array of Commodore ID strings from `await make.commodore(alias)` as `members`. Objective roster objects won't work. `await make.taskforce({ name, topic, members })` returns `{ taskforceId, members }`. Match that ID to `taskforces[].id` from [the API command](#call-the-console-api) with `POST /api/v1/taskforce/list '{}'` and compare the stored members. The helper echoes the input array.
 
 ## Restore an Admiral question
 
@@ -36,9 +44,9 @@ Stop at the new, empty `R` in [setup](setup.md#isolate-the-console), before `ser
 node "$S/isolated-env.mjs" --run-dir "$R" --fresh --bin pnpm -- node "$S/seed/seed.mjs" --dir "$R/console" --profile admiral --offline
 ```
 
-Start the fake-backed server **without** `--fresh`. Once the lock is ready, you can [skip onboarding](setup.md#first-start-with-existing-data). [openConsole](../scripts/seed/lib.mjs) returns a callable `api(method, pathname, body?)`.
+Run `node "$S/console.mjs" serve --run-dir "$R"`. Once ready, you can [skip onboarding](setup.md#first-start-with-existing-data).
 
-At `/console/objectives`, click the Admiral avatar floating over the page (or press ⌘K and choose Admiral). In its chat look for **Release notes** in Activity, **Seed 1** in the delegation and **Who will read the notes?** above the composer. The **Release team** card opens the same Commodore. After restart, match the `admiral` IDs from `seed-ids.json` against `api("POST", "/api/v1/admiral/state", {})` — `tasks[].id` (attention), `delegations[].id` (waiting_input) and `openAsks[].id` on that delegation.
+At `/console/objectives`, click the Admiral avatar floating over the page (or press ⌘K and choose Admiral). In its chat look for **Release notes** in Activity, **Seed 1** in the delegation and **Who will read the notes?** above the composer. The **Release team** card opens the same Commodore. After restart, match the `admiral` IDs from `seed-ids.json` against [the API response](#call-the-console-api) for `POST /api/v1/admiral/state '{}'` — `tasks[].id` (attention), `delegations[].id` (waiting_input) and `openAsks[].id` on that delegation.
 
 The monitor in `runtime/fleet-core/features/admiral/host/delegations.ts` rereads the owner when Admiral starts. A missing owner can yield `commodore_unavailable`. Removing the owner’s ask while keeping `admiral/tasks.json` dropped the question and reverted this delegation to `working`. [offline.mts](../scripts/seed/offline.mts) uses `askAdd` with the matching `admiralDelegationId`. This verifies restoration. Answer delivery and report generation need a [live turn check](setup.md#fake-account-for-live-turns) with new turn and result evidence.
 
@@ -50,13 +58,13 @@ Before first `serve`, use a new empty run from [setup](setup.md#isolate-the-cons
 node "$S/isolated-env.mjs" --run-dir "$R" --fresh --bin pnpm -- node "$S/seed/seed.mjs" --dir "$R/console" --profile replies --offline
 ```
 
-Start the fake-backed server **without** `--fresh`. At `/console/objectives` select **Seed 1** (`report.objectives`) and **Seed taskforce** (`actions` linked by `replyTo`) in turn. Check the reply above its text for **Release checklist** (steer) and **Archive notes** (edit). The taskforce resolves titles against the speaker's board: transcript IDs alone showed missing goals. This checks restored labels, not live collection or entrance motion.
+Run `node "$S/console.mjs" serve --run-dir "$R"`. At `/console/objectives` select **Seed 1** (`report.objectives`) and **Seed taskforce** (`actions` linked by `replyTo`) in turn. Check the reply above its text for **Release checklist** (steer) and **Archive notes** (edit). The taskforce resolves titles against the speaker's board: transcript IDs alone showed missing goals. This checks restored labels, not live collection or entrance motion.
 
 ### Show a commenced Objective offline
 
 For a screen-only check, run only the [offline seed command](#compare-reply-actions) above. Before first `serve`, take the first Commodore and first Objective IDs from `$R/console/seed-ids.json`. In `$R/console/commodore/<owner>/objectives/<id>/objective.json`, remove `pending`, set `commenced` to `true` and keep the generated `session.sessionName` while setting `session.harness` to `"claude-code"` and `session.startedAt` to a current ISO timestamp. Changing `commenced` alone left both goals under “Not started”.
 
-Start without `--fresh` and open **Release checklist** under in-progress in Seed 1’s right panel. **Archive notes** should still be fresh. This simulates the panel state only. Use `activity` to launch the fake.
+Start [the same run](setup.md#isolate-the-console) and open **Release checklist** under in-progress in Seed 1’s right panel. **Archive notes** should still be fresh. This simulates the panel state only. Use `activity` to launch the fake.
 
 ## Customize an offline seed
 
@@ -73,7 +81,7 @@ node "$S/isolated-env.mjs" --run-dir "$R" --bin pnpm --set TSX_TSCONFIG_PATH="$S
   -- pnpm --dir "$W/runtime/fleet-core" exec node --import tsx "$S/seed/check-objectives.mts"
 ```
 
-Start without `--fresh`. With [openConsole](../scripts/seed/lib.mjs), compare the `id` values in `await assemble(api).objectives(owner)` with the IDs saved for **that owner**. For a detail view also POST `{ objectiveId }` to `/api/v1/objectives/objective/get` and check `objective.id`, `objective.commodoreId` and `objective.title`. A title in the transcript alone can mask a missing board.
+Start [the same run](setup.md#isolate-the-console). With [openConsole](../scripts/seed/lib.mjs), compare the `id` values in `await assemble(api).objectives(owner)` with the IDs saved for **that owner**. For a detail view also POST `{ objectiveId }` to `/api/v1/objectives/objective/get` and check `objective.id`, `objective.commodoreId` and `objective.title`. A title in the transcript alone can mask a missing board.
 
 Follow [seed.mjs](../scripts/seed/seed.mjs). Its child runs `node --import tsx` from `runtime/fleet-core` with `TSX_TSCONFIG_PATH` set to the absolute `$S/seed/offline.tsconfig.json`. For a completed mission, each `missions[].records[]` entry (`StoredRecord` in `runtime/fleet-protocol/features/objectives/shared/types.ts`) has `id`, `at` (milliseconds) and `lines` (one to three strings).
 

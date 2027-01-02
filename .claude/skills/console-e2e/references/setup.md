@@ -4,27 +4,36 @@
 
 For before/after runs, [choose the comparison worktrees](../../git-worktree/references/baseline.md#create) before setting `W`.
 
-Keep fixture Theaters outside the checkout because even a nested Git repository can load ancestor instructions. A relative `cli.mjs` once started the main checkout after a directory change. Set `W` to the absolute target worktree root and keep the absolute `W`, `S` and `R` paths for later shells. For seeds that send turns or a message delivery check, include the [fake account setting](#fake-account-for-live-turns) when starting `serve`.
+Keep fixture Theaters outside the checkout because even a nested Git repository can load ancestor instructions. A relative `cli.mjs` once started the main checkout after a directory change. Set `W` to the absolute target worktree root and keep the absolute `W`, `S` and `R` paths for later shells.
 
 ```bash
 cd "${W:?Set W to the absolute target worktree root}" || exit 1
 W=$(pwd -P)
 S="$W/.claude/skills/console-e2e/scripts"
 pnpm --filter @dotobokuri/fleet-console... build
+```
+
+Run [serve](../scripts/console.mjs) as a managed background command. It stays attached to the server. When the API is ready and the [fake account](#fake-account-for-live-turns) is signed in, use the printed `url` and save `runDir` as `R` for later commands. To test a fresh signed-out slot, add `--skip-login`.
+
+```bash
+node "$S/console.mjs" serve
+```
+
+For Desktop, [offline seeding](seed.md#restore-an-admiral-question) or a custom launcher, **stop before running serve** and create the empty directory separately:
+
+```bash
 BASE=$(git rev-parse --path-format=absolute --git-common-dir)
 mkdir -p "${BASE%/.git}/.fleet"
 R=$(mktemp -d "${BASE%/.git}/.fleet/e2e-XXXXXX")
-printf '%s\n' "$R"
-node "$S/isolated-env.mjs" --run-dir "$R" --fresh \
-  --set CLAUDE_BIN="$S/fake-claude.mjs" --set FAKE_CLAUDE_DIR="$R/fake-claude" \
-  -- node "$W/runtime/fleet-console/dist/cli.mjs" serve
 ```
+
+Use `node "$S/console.mjs" serve --run-dir "$R"` after offline seeding or to restart a stopped web server. Add `--skip-login` to preserve the slot’s current account state. Automatic creation uses the isolation wrapper’s `--fresh` check. A supplied directory can contain existing data.
 
 From a protected directory such as `~/.fleet`, the wrapper starts the child in `$R`. Elsewhere it keeps the current directory. See `cwd` in `--check`. A bare value like `config` is checked where the child can open it, so a namesake in the original protected directory is harmless. Explicit relative paths like `.claude/x` are checked in both locations. Use absolute paths for scripts and fixtures.
 
-Run `serve` as a managed background command. `--fresh` catches a previous pass's state; omit it for later commands on that slot, including a restart or launch after offline seeding. The short path matters: on macOS a deeply nested `TMPDIR` truncated the Unix socket used by `tsx` and concurrent helpers collided. On 2026-12-13 a long scratch path produced `listen EINVAL` at `tsx-501/<pid>.pipe` even for `--dry-run`. `node --import tsx` loaded the same onboarding keys without that CLI socket. Keep probes and screenshots in the scratchpad.
+Keep the run path short. On macOS a deeply nested `TMPDIR` truncated the Unix socket used by `tsx` and concurrent helpers collided. On 2026-12-13 a long scratch path produced `listen EINVAL` at `tsx-501/<pid>.pipe` even for `--dry-run`. `node --import tsx` loaded the same onboarding keys without that CLI socket. Keep probes and screenshots in the scratchpad.
 
-Running `serve --help` starts a server. The entry point in `runtime/fleet-core/core/host/bootstrap/console-lifecycle.ts` handles `serve` before parsing options. Run help inside the wrapper on an initialized test run or a separate directory so the seed's `--fresh` check still passes.
+Running the product’s `cli.mjs serve --help` starts a server. Use `node "$S/console.mjs" --help` for the helper’s commands. The entry point in `runtime/fleet-core/core/host/bootstrap/console-lifecycle.ts` handles `serve` before parsing options. Run product help inside the wrapper on an initialized test run or a separate directory so the seed's `--fresh` check still passes.
 
 ```bash
 node "$S/isolated-env.mjs" --run-dir "$R" -- node "$W/runtime/fleet-console/dist/cli.mjs" --help
@@ -40,7 +49,7 @@ A browser evaluation repeatedly triggered “Keychain Not Found” on macOS when
 
 ### Read the lock without the token
 
-`node "$S/isolated-lock.mjs" "$R/console"` prints only `pid` and `port`. A lock may still be publishing at startup; retry or check the run's `serve.log`. The raw lock, process arguments and environment can contain bearer tokens. Open `http://127.0.0.1:<port>/console/objectives`, not the installed Console or canary. A responding URL alone once pointed at yesterday's build: compare the served asset name with `runtime/fleet-console/dist/client/index.html`. Rebuild and reload for client edits; restart the test host for server edits. For service status, run `node "$W/runtime/fleet-console/dist/fleet.mjs" console status` or `node "$W/runtime/fleet-console/dist/fleet.mjs" models --json` through the same wrapper.
+`node "$S/isolated-lock.mjs" "$R/console"` prints only `pid` and `port`. A lock may still be publishing at startup; retry or check the managed command’s stderr. The raw lock, process arguments and environment can contain bearer tokens. Open `http://127.0.0.1:<port>/console/objectives`, not the installed Console or canary. A responding URL alone once pointed at yesterday's build: compare the served asset name with `runtime/fleet-console/dist/client/index.html`. Rebuild and reload for client edits; restart the test host for server edits. For service status, run `node "$W/runtime/fleet-console/dist/fleet.mjs" console status` or `node "$W/runtime/fleet-console/dist/fleet.mjs" models --json` through the same wrapper.
 
 For a direct health check use `GET /api/v1/health` with the test lock's bearer inside the probe process. The status CLI can fall back to `/health`. Listing models does not verify credentials.
 
@@ -90,10 +99,13 @@ The launch above uses [fake-claude](../scripts/fake-claude.mjs). Its `log.jsonl`
 
 ### Fake account for live turns
 
-In a fresh slot, add `--set FAKE_CLAUDE_AUTH_MODE=success` alongside **both** fake settings in [the serve command](#isolate-the-console). This enables synthetic login but starts signed out. Before running `activity` or testing message delivery, use [openConsole](../scripts/seed/lib.mjs) on `$R/console` to call these routes on that fake-backed host only:
+[Serve](#isolate-the-console) sets `CLAUDE_BIN` to the fake CLI, `FAKE_CLAUDE_DIR` to `$R/fake-claude` and `FAKE_CLAUDE_AUTH_MODE=success`. For an already running fake after `--skip-login` or [Desktop with `--agent-cli fake-auth`](desktop/setup.md#preflight-and-ownership), run this on the host with the slot, inside the VM if applicable:
 
-1. POST `/api/v1/quota/claude/start` with `{}`. Keep the returned `loginId` and leave the URL unopened.
-2. POST `/api/v1/quota/claude/paste` with that `loginId` and `code: "fixture#only"`. Poll GET `/api/v1/quota/claude/status?loginId=<id>` until `state` leaves `pending`. Expect `signed_in`.
+```bash
+node "$S/console.mjs" login --run-dir "$R"
+```
+
+Use only on a fake-backed Console. The command leaves the login URL unopened and expects `signed_in`. For a single API request see [seed](seed.md#call-the-console-api).
 
 Without a selected account, the seed warm-up and an Objective conversation can both log `undelivered` followed by `agent_signed_out` (`authentication-required`) in the Commodore transcript. A stored `message` with the right `threadObjectiveId` proves attribution only. Match its wake and successful result to a new `turn-start` on the target Commodore’s SDK PID in the fake log.
 
