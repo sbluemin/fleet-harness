@@ -9,15 +9,13 @@ import {
   isComposingKey,
   matchesConsoleShortcut,
   toRemoteMouseEvent,
-  toViewportPoint,
-} from "../src/remote-browser-input.js";
+} from "../bridge/remote-browser-input.js";
 
 describe("remote input geometry", () => {
   it("maps the full frame one to one", () => {
     const box = { x: 0, y: 0, width: 800, height: 600 };
     const css = { width: 800, height: 600 };
     expect(contentRect(box, css)).toEqual({ x: 0, y: 0, width: 800, height: 600 });
-    expect(toViewportPoint(123.6, 456.4, box, css)).toEqual({ x: 123.6, y: 456.4 });
   });
 
   it("letterboxes with top-center alignment like the stage frame", () => {
@@ -26,22 +24,13 @@ describe("remote input geometry", () => {
     const css = { width: 800, height: 400 };
     const content = contentRect(box, css, { x: "center", y: "top" });
     expect(content).toEqual({ x: 0, y: 0, width: 800, height: 400 });
-    expect(toViewportPoint(400, 200, box, css, { x: "center", y: "top" })).toEqual({ x: 400, y: 200 });
-    // 아래 여백을 찍으면 가장 가까운 콘텐츠 가장자리로 붙는다.
-    expect(toViewportPoint(400, 590, box, css, { x: "center", y: "top" })).toEqual({ x: 400, y: 400 });
   });
 
-  it("pillarboxes wide content and clamps outside points", () => {
+  it("pillarboxes wide content", () => {
     const box = { x: 10, y: 20, width: 400, height: 600 };
     const css = { width: 800, height: 600 };
     const content = contentRect(box, css);
     expect(content).toEqual({ x: 10, y: 170, width: 400, height: 300 });
-    expect(toViewportPoint(-50, -50, box, css)).toEqual({ x: 0, y: 0 });
-    expect(toViewportPoint(9999, 9999, box, css)).toEqual({ x: 800, y: 600 });
-  });
-
-  it("returns the origin for degenerate boxes", () => {
-    expect(toViewportPoint(10, 10, { x: 0, y: 0, width: 0, height: 0 }, { width: 800, height: 600 })).toEqual({ x: 0, y: 0 });
   });
 });
 

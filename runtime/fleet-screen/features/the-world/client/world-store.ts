@@ -93,7 +93,6 @@ import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runt
 import { fleetLeadOf, getFleetLead, getFleetMachines, subscribeFleet, subscribeFleetLead, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import type { ClientConsoleEventsCapability } from "../../workbench/shared/navigation-ports.js";
 import {
   readAdmiralStyle,
   subscribeAdmiral,
@@ -2931,37 +2930,6 @@ export function useWorldStore(): WorldStoreSnapshot {
 /** 함대에 월드는 하나다. 어느 머신의 사령관이든 대표의 날씨를 따른다. */
 export function useWorldWeatherMode(): WorldWeatherMode {
   return useWorldSelector(selectWeatherMode);
-}
-
-/**
- * 독립 마운트(예: 데스크톱 컴패니언 대화 창)의 전용 SSE 허브에서
- * `the-world`·`commodore` 실시간 변경과 재연결 갱신을 월드 스토어에 연결한다.
- */
-export function connectWorldStoreEvents(
-  events: ClientConsoleEventsCapability,
-  server: ServerStore,
-): () => void {
-  const offWorld = events.subscribe(THE_WORLD_CHANNEL, (payload, origin) => {
-    const { bucket } = resolveBucket(server);
-    if (origin !== server || bucket.disposed) return;
-    handleTheWorldSseEvent(server, bucket, payload);
-  });
-  const offCommodore = events.subscribe(COMMODORE_EVENT_CHANNEL, (payload, origin) => {
-    const { bucket } = resolveBucket(server);
-    if (origin !== server || bucket.disposed) return;
-    handleCommodoreSseEvent(server, bucket, payload);
-  });
-  const offReconnect = events.onReconnect?.((origin) => {
-    const { bucket } = resolveBucket(server);
-    if (origin === server && !bucket.disposed && server.isOpen()) {
-      void loadWorldServerState(server, bucket, { force: true });
-    }
-  });
-  return () => {
-    offWorld();
-    offCommodore();
-    offReconnect?.();
-  };
 }
 
 /** 그 머신의 사령관 목록. 생략하면 가장 가까운 `MachineScope`의 머신이다. */

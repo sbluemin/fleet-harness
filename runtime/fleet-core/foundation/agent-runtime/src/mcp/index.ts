@@ -44,5 +44,4 @@ export {
 } from "./served/session-manager.js";
 export {
   assertInternalMcpTokensNotShared,
-  resolveBuiltinExternalMcpServers,
 } from "./served/external-catalog.js";

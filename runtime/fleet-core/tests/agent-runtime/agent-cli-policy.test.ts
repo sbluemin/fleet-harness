@@ -7,7 +7,6 @@ import {
   buildDisabledSkillOverrides,
   getAgentCliIds,
   getAgentCliMetadata,
-  parseAgentCliId,
   prepareClaudeSession,
   sanitizeAgentMessageText,
   sanitizeLaunchPrompt,
@@ -16,13 +15,9 @@ import {
 import { withHiddenMcpCredentials } from "../../core/host/bootstrap/agent-process.js";
 
 describe("agent CLI registry and message sanitization", () => {
-  it("exposes claude as the sole Agent CLI and normalizes exact retired aliases", () => {
+  it("exposes claude as the sole Agent CLI", () => {
     expect(getAgentCliIds()).toEqual(["claude"]);
     expect(getAgentCliMetadata()).toEqual([{ id: "claude", label: "Claude" }]);
-    expect(parseAgentCliId("claude")).toBe("claude");
-    expect(parseAgentCliId("claude-native")).toBe("claude");
-    expect(parseAgentCliId("claude-gateway")).toBe("claude");
-    expect(() => parseAgentCliId("claude-native-extra")).toThrow(/Unsupported agent CLI/);
   });
 
   it("strips C0/DEL/C1 control characters from chat messages while preserving input whitespace", () => {

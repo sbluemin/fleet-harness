@@ -507,20 +507,6 @@ export function createPopupLayerController(
   };
 }
 
-/**
- * 웹·단위 테스트용 인라인 슬롯 생성기(같은 문서의 요소를 포털 대상으로 삼고 `hold`/`show`는 no-op).
- */
-export function createInlinePopupLayerSlot(container: HTMLElement): PopupLayerSlot {
-  return {
-    root: {
-      get: () => container,
-      subscribe: () => () => undefined,
-    },
-    hold: () => () => undefined,
-    show: () => () => undefined,
-  };
-}
-
 /* ── React Context · Provider · Passive Tab Bridge ──────────────────────── */
 
 /**

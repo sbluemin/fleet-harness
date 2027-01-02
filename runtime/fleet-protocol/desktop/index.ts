@@ -475,7 +475,6 @@ export function isDesktopScreenPermissionSnapshot(value: unknown): value is Desk
 }
 
 /** Desktop 창의 네이티브 전체화면을 켜고 끄는 명령. */
-export type DesktopWindowCommand = "enter-fullscreen" | "leave-fullscreen";
 
 export { readDesktopEntryFonts, type DesktopEntryFonts, type DesktopFontAxis } from "./fonts.js";
 

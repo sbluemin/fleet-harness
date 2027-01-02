@@ -25,33 +25,6 @@ export function dismissPopupsForStopOverlay(): void {
   activeController?.dismissAllLayers();
 }
 
-/** 팝업 문서와 메인 문서 양쪽을 합쳐 차단형 모달이 열려 있는지 판정한다. */
-export function hasOpenBlockingModal(documentFor: Document = document): boolean {
-  if ((activeController?.getModalCount() ?? 0) > 0) return true;
-  const popupDoc = activeController?.getPopupDocument();
-  if (popupDoc && popupDoc !== documentFor && popupDoc.querySelector(MODAL_SELECTOR) !== null) return true;
-  return documentFor.querySelector(MODAL_SELECTOR) !== null;
-}
-
-/**
- * 자기 표면(`ownSelector`)이 아닌 다른 차단형 모달이 열려 있는지 판정한다.
- * 메인 문서와 팝업 문서 양쪽의 `[aria-modal="true"]:not([hidden])`를 모두 확인한다.
- */
-export function hasForeignBlockingModal(documentFor: Document, ownSelector: string): boolean {
-  const docs: Document[] = [documentFor];
-  const popupDoc = activeController?.getPopupDocument();
-  if (popupDoc && popupDoc !== documentFor) docs.push(popupDoc);
-  return docs.some((doc) =>
-    [...doc.querySelectorAll(MODAL_SELECTOR)].some((element) => element.closest(ownSelector) === null),
-  );
-}
-
-/** `FloatingWidgetLayer` 등 회피 영역 계산기가 메인 문서와 팝업 문서를 함께 읽도록 문서 목록을 돌려준다. */
-export function getOverlayDocuments(documentFor: Document = document): readonly Document[] {
-  const popupDoc = activeController?.getPopupDocument();
-  return popupDoc && popupDoc !== documentFor ? [documentFor, popupDoc] : [documentFor];
-}
-
 export function installModalOpenMarker(
   documentFor: Document = document,
   controller?: PopupLayerController | null,

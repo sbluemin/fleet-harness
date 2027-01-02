@@ -21,7 +21,7 @@ import { splitAgentChatTurn, type AgentChatStreamEvent } from "./chat-events.js"
 import { AgentChatView } from "./chat-view.js";
 import type { GroupTimelineSnapshot } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
-import { clearObjectiveRuntime, getServerConsoleState, hydrateServerObjectiveRecords, setObjectiveRuntime, setServerConsoleState } from "../../../../../core/client/src/integration/store.js";
+import { getServerConsoleState, hydrateServerObjectiveRecords, setObjectiveRuntime, setServerConsoleState } from "../../../../../core/client/src/integration/store.js";
 import { getAgentState, setAgentState } from "../store.js";
 import {
   demandGroupTimeline,
@@ -534,7 +534,7 @@ it("keeps independent group journals alive across view closure, merges only conf
     expect(authored[0]).toMatchObject({ text: "exact words", speaker: { kind: "human" }, recipient: { objectiveId: "member", name: "Verifier" } });
   } finally {
     act(() => { dispose(); root?.unmount(); root = null; });
-    clearObjectiveRuntime("root"); clearObjectiveRuntime("member"); clearObjectiveRuntime("archived"); clearObjectiveRuntime("waking");
+    hydrateServerObjectiveRecords(fakeServer, []);
     setServerConsoleState(fakeServer, previous); setAgentState(previousAgent, fakeServer);
   }
   expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
@@ -585,7 +585,7 @@ it("keeps group timeline sockets and dormant history closed until the conversati
     expect(fakeConnection.sockets.every((entry) => entry.socket.readyState === 3)).toBe(true);
   } finally {
     act(() => { dispose(); root?.unmount(); root = null; });
-    clearObjectiveRuntime("root"); clearObjectiveRuntime("archived");
+    hydrateServerObjectiveRecords(fakeServer, []);
     setServerConsoleState(fakeServer, previous); setAgentState(previousAgent, fakeServer);
   }
 });
@@ -656,7 +656,7 @@ it("closes inactive group sockets after grace, trims journal to its tail and rep
   } finally {
     vi.useRealTimers();
     act(() => { dispose(); resetGroupTimelineStore(); root?.unmount(); root = null; });
-    clearObjectiveRuntime("root-idle");
+    hydrateServerObjectiveRecords(fakeServer, []);
     setServerConsoleState(fakeServer, previous); setAgentState(previousAgent, fakeServer);
   }
 });

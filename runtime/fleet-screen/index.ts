@@ -4,20 +4,13 @@ export { mountScreen } from "./core/client/src/app/mount-screen.js";
 
 export {
   ACTIVE_CONNECTION_STORAGE_KEY,
-  LEGACY_SERVER_STORAGE_KEYS,
-  LEGACY_SERVER_STORAGE_MIGRATED_KEY,
-  LEGACY_SERVER_STORAGE_PREFIXES,
   LOCALE_STORAGE_KEY,
   STORAGE_COALESCE_MS,
   createScreenStorage,
-  isLegacyServerStorageKey,
-  migrateLegacyServerStorage,
   serverStorageKey,
   type BoundedKeyMap,
   type CreateScreenStorageOptions,
   type KeyValueStore,
-  type MigrateLegacyServerStorageOptions,
-  type MigrateLegacyServerStorageResult,
   type ScreenStorage,
   type SubscribableKeyValueStore,
 } from "./core/client/src/runtime/screen-storage.js";
@@ -49,9 +42,7 @@ export {
 } from "./core/client/src/runtime/server-store.js";
 
 export {
-  primaryModifierLabel,
   usesAppleCommandKey,
-  usesWindowsSelectionCopy,
   type KeyboardConvention,
   type KeyboardPlatformSource,
 } from "./core/client/src/runtime/keyboard-convention.js";

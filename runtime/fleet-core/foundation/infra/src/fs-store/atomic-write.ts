@@ -63,51 +63,6 @@ export function writeAtomicSync(
 }
 
 /**
- * async 원자쓰기: temp+rename, 선택 fsync (동기 표면 없는 async 경로용).
- * fs-store 비동기 쓰기의 검증 표면(패키지 테스트)으로 유지된다.
- */
-export async function writeAtomicAsync(
-  filePath: string,
-  content: string,
-  options: AtomicWriteOptions = {},
-): Promise<void> {
-  const mode = options.mode ?? SECURE_FILE_MODE;
-  const doFsync = options.fsync !== false;
-  const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
-
-  let lastExistsError: unknown;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const tempPath = buildTempPath(filePath);
-    let tempCreated = false;
-    try {
-      await fs.promises.writeFile(tempPath, content, { encoding: "utf-8", flag: "wx", mode });
-      tempCreated = true;
-      if (doFsync) {
-        const fd = await fs.promises.open(tempPath, "r");
-        try {
-          await fsyncAsyncBestEffort(fd);
-        } finally {
-          await fd.close();
-        }
-      }
-      await fs.promises.rename(tempPath, filePath);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (!tempCreated && code === "EEXIST") {
-        lastExistsError = error;
-        continue;
-      }
-      if (tempCreated) {
-        try { await fs.promises.unlink(tempPath); } catch { /* temp 파일 정리 실패는 원래 오류를 유지한다. */ }
-      }
-      throw error;
-    }
-  }
-  throw lastExistsError ?? new Error(`Failed to create temp file after ${maxAttempts} attempts: ${filePath}`);
-}
-
-/**
  * dir 내의 특정 prefix를 가진 고아 temp 파일들을 제거한다.
  * 단, minAgeMs보다 새로운 파일은 건드리지 않는다.
  */
@@ -149,16 +104,6 @@ function isIgnoredFsyncError(error: unknown): boolean {
 function fsyncSyncBestEffort(fd: number): void {
   try {
     fs.fsyncSync(fd);
-  } catch (error) {
-    if (!isIgnoredFsyncError(error)) {
-      throw error;
-    }
-  }
-}
-
-async function fsyncAsyncBestEffort(fd: fs.promises.FileHandle): Promise<void> {
-  try {
-    await fd.sync();
   } catch (error) {
     if (!isIgnoredFsyncError(error)) {
       throw error;

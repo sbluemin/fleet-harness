@@ -394,14 +394,6 @@ export function recommendedModelRole(score: number | undefined): CatalogRole | u
   return recommendedRole(score, CATALOG_ROLE_THRESHOLDS);
 }
 
-/** The recommended role of a catalog model at one reasoning effort. */
-export function recommendedCatalogModelRole(
-  modelId: string,
-  effort: ModelReasoningEffort,
-): CatalogRole | undefined {
-  return recommendedModelRole(catalogModelIntelligence(modelId)?.scores[effort]);
-}
-
 /** One row of the installed Claude Code's model picker (`supportedModels()`). */
 export interface ClaudeNativeModelRow {
   readonly value: string;
@@ -658,19 +650,6 @@ export function buildCatalogModelQuota(model: CatalogModel) {
 export function catalogModelSummary(model: CatalogModel): string {
   if (model.description && model.description.trim().length > 0) return model.description.trim();
   return `${model.displayName}.`;
-}
-
-export function catalogProviderDefault(provider: CatalogProvider): CatalogModel {
-  const defaultId = provider === NATIVE_PROVIDER
-    ? claudeFamilyModelId(nativeProvider.defaultModel)
-    : provider === DERIVED_PROVIDER
-      ? anthropicFamilyModelId(derivedProvider.defaultModel)
-      : scopedModelId(provider, registry.providers[provider].defaultModel);
-  const resolved = CATALOG_MODELS.find((model) => model.provider === provider && model.id === defaultId);
-  if (!resolved) {
-    throw new Error(`Model registry has no default for provider "${provider}"`);
-  }
-  return resolved;
 }
 
 function scopedModelId(provider: CatalogProvider, modelId: string): string {

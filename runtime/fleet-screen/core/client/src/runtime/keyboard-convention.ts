@@ -41,13 +41,3 @@ function resolvePlatform(source?: KeyboardPlatformSource | null): KeyboardConven
 export function usesAppleCommandKey(source?: KeyboardPlatformSource | null): boolean {
   return resolvePlatform(source) === "apple";
 }
-
-/** Windows 터미널의 Ctrl+Shift+C 선택 복사 관례 적용 여부. */
-export function usesWindowsSelectionCopy(source?: KeyboardPlatformSource | null): boolean {
-  return resolvePlatform(source) === "windows";
-}
-
-/** 단축키 안내 배지·메뉴에 표시할 주 수식키 문자열. */
-export function primaryModifierLabel(source?: KeyboardPlatformSource | null): "⌘" | "Ctrl" {
-  return usesAppleCommandKey(source) ? "⌘" : "Ctrl";
-}

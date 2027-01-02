@@ -363,7 +363,6 @@ function membersByParent(nested: readonly ObjectiveRecord[]): ReadonlyMap<string
 export function objectiveRecordsIncludingNested(current: ConsoleState): readonly ObjectiveRecord[] {
   return current.nestedObjectiveRecords.length === 0 ? current.objectiveRecords : [...current.objectiveRecords, ...current.nestedObjectiveRecords];
 }
-const allObjectiveRecords = objectiveRecordsIncludingNested;
 
 export function findObjective(objectiveId: string, current: ConsoleState): ObjectiveRecord | null {
   return current.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === objectiveId)
@@ -702,15 +701,6 @@ function sameRuntimeState(current: ObjectiveRuntimeState | undefined, next: Obje
   return current.activity === next.activity;
 }
 
-export function clearObjectiveRuntime(objectiveId: string, server?: ServerStore | null): void {
-  const bucket = bucketOfObjective(objectiveId, server);
-  if (!(objectiveId in bucket.rawObjectiveRuntime)) return;
-  const next = { ...bucket.rawObjectiveRuntime };
-  delete next[objectiveId];
-  bucket.rawObjectiveRuntime = next;
-  applyPatchToBucket(bucket, runtimePatch(bucket));
-}
-
 export function setObjectiveUseRequestIds(ids: readonly string[], targetStore: ServerStore | null): void {
   const bucket = getBucket(targetStore);
   const next = new Set(ids);
@@ -984,25 +974,6 @@ export async function migrateStoredCommissioningSeen(): Promise<boolean> {
   return saved;
 }
 
-export function pruneRemovedCommodoreTheater(commodoreId: string, theaterId: string, server: ServerStore | null): void {
-  const bucket = getBucket(server);
-  const snapshot = readBucketSnapshot(bucket);
-  const objectiveRecordNotifications = pruneNotificationsForTheater(bucket.serverState.objectiveRecordNotifications, theaterId);
-  const removedObjectiveIds = new Set(allObjectiveRecords(snapshot).filter((objectiveRecord) => objectiveRecord.commodoreId === commodoreId && objectiveRecord.theaterId === theaterId).map((objectiveRecord) => objectiveRecord.id));
-  const runtimePruned = pruneRawRuntimeInBucket(bucket, removedObjectiveIds);
-  const nestedBodySelection = pruneNestedBodySelection(bucket.serverState.nestedBodySelection, removedObjectiveIds);
-  const activeObjectiveId = bucket.serverState.activeObjectiveId && removedObjectiveIds.has(bucket.serverState.activeObjectiveId) ? null : bucket.serverState.activeObjectiveId;
-  const activeObjectiveAcknowledged = activeObjectiveId === null ? true : bucket.serverState.activeObjectiveAcknowledged;
-  applyPatchToBucket(bucket, {
-    activeObjectiveId,
-    activeObjectiveAcknowledged,
-    objectiveRecordNotifications,
-    ...(nestedBodySelection !== bucket.serverState.nestedBodySelection ? { nestedBodySelection } : {}),
-    ...(runtimePruned ? runtimePatch(bucket) : {}),
-  });
-}
-
-
 function removeNotificationForObjective(
   notifications: Readonly<Record<string, ObjectiveNotification>>,
   objectiveId: string,
@@ -1011,22 +982,6 @@ function removeNotificationForObjective(
   const next = { ...notifications };
   delete next[objectiveId];
   return next;
-}
-
-function pruneNotificationsForTheater(
-  notifications: Readonly<Record<string, ObjectiveNotification>>,
-  theaterId: string,
-): Readonly<Record<string, ObjectiveNotification>> {
-  let changed = false;
-  const next: Record<string, ObjectiveNotification> = {};
-  for (const [objectiveId, notification] of Object.entries(notifications)) {
-    if (notification.theaterId === theaterId) {
-      changed = true;
-      continue;
-    }
-    next[objectiveId] = notification;
-  }
-  return changed ? next : notifications;
 }
 
 function mapNotificationKind(kind: string): NotificationKind {

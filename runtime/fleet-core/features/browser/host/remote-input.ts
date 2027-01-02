@@ -15,7 +15,6 @@ import {
   type RemoteBrowserImeEvent,
   type RemoteBrowserKeyEvent,
   type RemoteBrowserMouseEvent,
-  type RemoteBrowserPermissionPrompt,
   type RemoteBrowserSelectOption,
   type RemoteBrowserSelectPopup,
 } from "@fleet-console/protocol/desktop";
@@ -90,18 +89,6 @@ export function remoteMouseCommand(event: RemoteBrowserMouseEvent, pointer: Remo
   return { command: { method: "Input.dispatchMouseEvent", params: { ...base, type: "mouseReleased", button, clickCount } }, pointer: null };
 }
 
-/** 마우스 한 건 — service.mouse 와 같은 좌표·버튼 규칙. 다음 포인터 상태를 돌려준다. */
-export async function dispatchRemoteMouse(
-  client: CdpClient,
-  sessionId: string,
-  event: RemoteBrowserMouseEvent,
-  pointer: RemotePointerState | null,
-): Promise<RemotePointerState | null> {
-  const outcome = remoteMouseCommand(event, pointer);
-  await client.send(outcome.command.method, outcome.command.params, sessionId);
-  return outcome.pointer;
-}
-
 /** 키 한 건의 CDP 명령. IME 조합 키(229·isComposing)는 명령이 아니라 `"ime-deferred"` 다. */
 export function remoteKeyCommand(event: RemoteBrowserKeyEvent): RemoteInputCommand | "ime-deferred" {
   if (isImeKeyEvent({ keyCode: event.keyCode, key: event.key })) return "ime-deferred";
@@ -130,21 +117,6 @@ export function remoteKeyCommand(event: RemoteBrowserKeyEvent): RemoteInputComma
   };
 }
 
-/**
- * 키 한 건. IME 조합 키(229·isComposing)는 여기서 보내지 않고 `"ime-deferred"` 로 알린다 —
- * 스테이지가 composition/commit 으로 따로 보내므로 키 경로가 끼면 글자가 두 번 든다.
- */
-export async function dispatchRemoteKey(
-  client: CdpClient,
-  sessionId: string,
-  event: RemoteBrowserKeyEvent,
-): Promise<"dispatched" | "ime-deferred"> {
-  const command = remoteKeyCommand(event);
-  if (command === "ime-deferred") return "ime-deferred";
-  await client.send(command.method, command.params, sessionId);
-  return "dispatched";
-}
-
 /** IME 한 건의 CDP 명령 — `composition` 은 진행 중 조합, `commit` 은 확정, `cancel` 은 버림. */
 export function remoteImeCommand(event: RemoteBrowserImeEvent): RemoteInputCommand | null {
   const text = event.text ?? "";
@@ -162,12 +134,6 @@ export function remoteImeCommand(event: RemoteBrowserImeEvent): RemoteInputComma
       selectionEnd: event.selectionEnd ?? text.length,
     },
   };
-}
-
-/** IME 한 건 — `composition` 은 진행 중 조합, `commit` 은 확정, `cancel` 은 버림. */
-export async function dispatchRemoteIme(client: CdpClient, sessionId: string, event: RemoteBrowserImeEvent): Promise<void> {
-  const command = remoteImeCommand(event);
-  if (command) await client.send(command.method, command.params, sessionId);
 }
 
 export interface RemoteBatchResult {
@@ -431,60 +397,3 @@ export async function applySelectChoice(
     await client.send("Runtime.releaseObject", { objectId }, entry.sessionId).catch(() => undefined);
   }
 }
-
-// ---------- 원격 권한 창 ----------
-
-export interface RemotePermissionBridgeOptions {
-  /** 답 없이 이 시간이 지나면 거부로 닫는다 — 페이지를 무한히 묶어 두지 않게. */
-  readonly timeoutMs?: number;
-}
-
-const DEFAULT_PERMISSION_TIMEOUT_MS = 60_000;
-
-/**
- * 실행 측 WebContents 권한 요청과 원격 답을 잇는 대기 표.
- *
- * 실행 측(브라우저 세션)은 `request` 로 묶고 답을 기다리고, 원격 스테이지는
- * 스냅샷·스트림으로 프롬프트를 보고 `answer` 로 풀어 준다. 약속 없이 끝나면
- * 거부(`false`)로 닫는다 — 권한은 기본 거부가 안전하다.
- */
-export function createRemotePermissionBridge(options: RemotePermissionBridgeOptions = {}): {
-  request(prompt: RemoteBrowserPermissionPrompt): Promise<boolean>;
-  answer(promptId: string, tabId: string, allow: boolean): boolean;
-  pending(): RemoteBrowserPermissionPrompt[];
-} {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
-  const waiters = new Map<string, { prompt: RemoteBrowserPermissionPrompt; resolve: (allow: boolean) => void; timer: ReturnType<typeof setTimeout> }>();
-  const key = (promptId: string, tabId: string): string => `${tabId}\u0000${promptId}`;
-  return {
-    request(prompt) {
-      const id = key(prompt.id, prompt.tabId);
-      const existing = waiters.get(id);
-      if (existing) {
-        clearTimeout(existing.timer);
-        waiters.delete(id);
-        existing.resolve(false);
-      }
-      return new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => {
-          if (waiters.get(id)?.resolve === resolve) waiters.delete(id);
-          resolve(false);
-        }, timeoutMs);
-        waiters.set(id, { prompt, resolve, timer });
-      });
-    },
-    answer(promptId, tabId, allow) {
-      const id = key(promptId, tabId);
-      const waiter = waiters.get(id);
-      if (!waiter) return false;
-      waiters.delete(id);
-      clearTimeout(waiter.timer);
-      waiter.resolve(allow);
-      return true;
-    },
-    pending() {
-      return [...waiters.values()].map((waiter) => waiter.prompt);
-    },
-  };
-}
-

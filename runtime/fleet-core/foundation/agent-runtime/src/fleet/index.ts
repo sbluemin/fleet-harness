@@ -18,7 +18,6 @@ export {
   type AgentCliMetadata,
   getAgentCliIds,
   getAgentCliMetadata,
-  parseAgentCliId,
 } from "./agent-cli/registry.js";
 export {
   NATIVE_CLAUDE_EFFORTS,

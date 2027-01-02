@@ -5,12 +5,11 @@ import { describeDomKey, isImeKeyEvent, macEditCommand, modifierBits, toCdpKeyPa
 import {
   applyRemoteInputBatch,
   applySelectChoice,
-  createRemotePermissionBridge,
   createRemoteSelectRegistry,
-  dispatchRemoteIme,
-  dispatchRemoteKey,
-  dispatchRemoteMouse,
   probeSelectTarget,
+  remoteImeCommand,
+  remoteKeyCommand,
+  remoteMouseCommand,
   RemoteInputError,
 } from "./remote-input.js";
 
@@ -48,68 +47,44 @@ describe("remote keys", () => {
   });
 });
 
-describe("remote mouse dispatch", () => {
-  it("rounds coordinates and tracks press state like the agent path", async () => {
-    const { client, calls } = fakeClient();
-    const moved = await dispatchRemoteMouse(client, "sess", { kind: "mouse", type: "move", x: 10.6, y: 20.4, modifiers: { alt: false, ctrl: false, meta: false, shift: true } }, null);
-    expect(moved).toBeNull();
-    const pressed = await dispatchRemoteMouse(client, "sess", { kind: "mouse", type: "down", x: 11, y: 20, button: "right", modifiers: { alt: false, ctrl: false, meta: false, shift: false } }, moved);
-    expect(pressed).toEqual({ button: "right", buttons: 2 });
+const NO_MODIFIERS = { alt: false, ctrl: false, meta: false, shift: false };
+
+describe("remote mouse commands", () => {
+  it("rounds coordinates and tracks press state like the agent path", () => {
+    const moved = remoteMouseCommand({ kind: "mouse", type: "move", x: 10.6, y: 20.4, modifiers: { ...NO_MODIFIERS, shift: true } }, null);
+    expect(moved.pointer).toBeNull();
+    expect(moved.command).toMatchObject({ method: "Input.dispatchMouseEvent", params: { type: "mouseMoved", x: 11, y: 20, modifiers: 8, button: "none" } });
+    const pressed = remoteMouseCommand({ kind: "mouse", type: "down", x: 11, y: 20, button: "right", modifiers: NO_MODIFIERS }, moved.pointer);
+    expect(pressed.pointer).toEqual({ button: "right", buttons: 2 });
+    expect(pressed.command).toMatchObject({ method: "Input.dispatchMouseEvent", params: { type: "mousePressed", button: "right", buttons: 2 } });
     // 누른 채 움직이면 Chromium 이 button/buttons 로 드래그를 잇는다.
-    await dispatchRemoteMouse(client, "sess", { kind: "mouse", type: "move", x: 12, y: 21, modifiers: { alt: false, ctrl: false, meta: false, shift: false } }, pressed);
-    const released = await dispatchRemoteMouse(client, "sess", { kind: "mouse", type: "up", x: 12, y: 21, button: "right", modifiers: { alt: false, ctrl: false, meta: false, shift: false } }, pressed);
-    expect(released).toBeNull();
-    await dispatchRemoteMouse(client, "sess", { kind: "mouse", type: "wheel", x: 12, y: 21, deltaX: 3, deltaY: -120, modifiers: { alt: false, ctrl: false, meta: false, shift: false } }, null);
-    expect(calls.map((call) => call.method)).toEqual([
-      "Input.dispatchMouseEvent",
-      "Input.dispatchMouseEvent",
-      "Input.dispatchMouseEvent",
-      "Input.dispatchMouseEvent",
-      "Input.dispatchMouseEvent",
-    ]);
-    expect(calls[0]!.params).toMatchObject({ type: "mouseMoved", x: 11, y: 20, modifiers: 8, button: "none" });
-    expect(calls[1]!.params).toMatchObject({ type: "mousePressed", button: "right", buttons: 2 });
-    expect(calls[2]!.params).toMatchObject({ type: "mouseMoved", button: "right", buttons: 2 });
-    expect(calls[3]!.params).toMatchObject({ type: "mouseReleased", button: "right" });
-    expect(calls[4]!.params).toMatchObject({ type: "mouseWheel", deltaX: 3, deltaY: -120 });
+    expect(remoteMouseCommand({ kind: "mouse", type: "move", x: 12, y: 21, modifiers: NO_MODIFIERS }, pressed.pointer).command.params)
+      .toMatchObject({ type: "mouseMoved", button: "right", buttons: 2 });
+    const released = remoteMouseCommand({ kind: "mouse", type: "up", x: 12, y: 21, button: "right", modifiers: NO_MODIFIERS }, pressed.pointer);
+    expect(released.pointer).toBeNull();
+    expect(released.command).toMatchObject({ method: "Input.dispatchMouseEvent", params: { type: "mouseReleased", button: "right" } });
+    expect(remoteMouseCommand({ kind: "mouse", type: "wheel", x: 12, y: 21, deltaX: 3, deltaY: -120, modifiers: NO_MODIFIERS }, null).command)
+      .toMatchObject({ method: "Input.dispatchMouseEvent", params: { type: "mouseWheel", deltaX: 3, deltaY: -120 } });
   });
 });
 
-describe("remote key and IME dispatch", () => {
-  it("sends keyDown for keyDown and keyUp for keyUp without duplicating keystrokes", async () => {
-    const { client, calls } = fakeClient();
-    const downOutcome = await dispatchRemoteKey(client, "sess", { kind: "key", type: "keyDown", key: "a", code: "KeyA", keyCode: 65, modifiers: { alt: false, ctrl: false, meta: false, shift: false } });
-    const upOutcome = await dispatchRemoteKey(client, "sess", { kind: "key", type: "keyUp", key: "a", code: "KeyA", keyCode: 65, modifiers: { alt: false, ctrl: false, meta: false, shift: false } });
-    expect(downOutcome).toBe("dispatched");
-    expect(upOutcome).toBe("dispatched");
-    expect(calls.map((call) => `${call.method}:${(call.params as { type: string }).type}`)).toEqual([
-      "Input.dispatchKeyEvent:keyDown",
-      "Input.dispatchKeyEvent:keyUp",
-    ]);
-    expect(calls[0]!.params).toMatchObject({ text: "a", unmodifiedText: "a" });
+describe("remote key and IME commands", () => {
+  it("sends keyDown for keyDown and keyUp for keyUp without duplicating keystrokes", () => {
+    const key = { kind: "key", key: "a", code: "KeyA", keyCode: 65, modifiers: NO_MODIFIERS } as const;
+    expect(remoteKeyCommand({ ...key, type: "keyDown" })).toMatchObject({ method: "Input.dispatchKeyEvent", params: { type: "keyDown", text: "a", unmodifiedText: "a" } });
+    const up = remoteKeyCommand({ ...key, type: "keyUp" });
+    expect(up).toMatchObject({ method: "Input.dispatchKeyEvent", params: { type: "keyUp" } });
+    expect((up as { params: Record<string, unknown> }).params).not.toHaveProperty("text");
   });
 
-  it("defers IME composing keys to the IME path", async () => {
-    const { client, calls } = fakeClient();
-    const outcome = await dispatchRemoteKey(client, "sess", { kind: "key", type: "keyDown", key: "Process", code: "", keyCode: 229, modifiers: { alt: false, ctrl: false, meta: false, shift: false } });
-    expect(outcome).toBe("ime-deferred");
-    expect(calls).toHaveLength(0);
+  it("defers IME composing keys to the IME path", () => {
+    expect(remoteKeyCommand({ kind: "key", type: "keyDown", key: "Process", code: "", keyCode: 229, modifiers: NO_MODIFIERS })).toBe("ime-deferred");
   });
 
-  it("drives composition, commit, and cancel without duplication", async () => {
-    const { client, calls } = fakeClient();
-    await dispatchRemoteIme(client, "sess", { kind: "ime", type: "composition", text: "한" });
-    await dispatchRemoteIme(client, "sess", { kind: "ime", type: "composition", text: "한글" });
-    await dispatchRemoteIme(client, "sess", { kind: "ime", type: "commit", text: "한글" });
-    await dispatchRemoteIme(client, "sess", { kind: "ime", type: "cancel" });
-    expect(calls.map((call) => call.method)).toEqual([
-      "Input.imeSetComposition",
-      "Input.imeSetComposition",
-      "Input.insertText",
-      "Input.imeSetComposition",
-    ]);
-    expect(calls[1]!.params).toMatchObject({ text: "한글", selectionStart: 2, selectionEnd: 2 });
-    expect(calls[2]!.params).toMatchObject({ text: "한글" });
+  it("drives composition, commit, and cancel without duplication", () => {
+    expect(remoteImeCommand({ kind: "ime", type: "composition", text: "한글" })).toEqual({ method: "Input.imeSetComposition", params: { text: "한글", selectionStart: 2, selectionEnd: 2 } });
+    expect(remoteImeCommand({ kind: "ime", type: "commit", text: "한글" })).toEqual({ method: "Input.insertText", params: { text: "한글" } });
+    expect(remoteImeCommand({ kind: "ime", type: "cancel" })).toMatchObject({ method: "Input.imeSetComposition", params: { text: "" } });
   });
 });
 
@@ -233,27 +208,5 @@ describe("remote select", () => {
     const late = await applySelectChoice(client, registry, expired.id, "t", [0], false);
     expect(late).toEqual({ applied: false, reason: "select_expired" });
     expect(registry.sweep()).toBe(0);
-  });
-});
-
-describe("remote permission bridge", () => {
-  it("resolves allow and deny, and rejects unknown answers", async () => {
-    const bridge = createRemotePermissionBridge({ timeoutMs: 50 });
-    const waiting = bridge.request({ id: "p1", tabId: "t", origin: "https://example.com", permission: "geolocation" });
-    expect(bridge.pending()).toHaveLength(1);
-    expect(bridge.answer("nope", "t", true)).toBe(false);
-    expect(bridge.answer("p1", "t", true)).toBe(true);
-    await expect(waiting).resolves.toBe(true);
-
-    const denied = bridge.request({ id: "p2", tabId: "t", origin: "https://example.com", permission: "camera" });
-    expect(bridge.answer("p2", "t", false)).toBe(true);
-    await expect(denied).resolves.toBe(false);
-    expect(bridge.pending()).toHaveLength(0);
-  });
-
-  it("auto-denies when nobody answers in time", async () => {
-    const bridge = createRemotePermissionBridge({ timeoutMs: 5 });
-    await expect(bridge.request({ id: "p3", tabId: "t", origin: "https://example.com", permission: "microphone" })).resolves.toBe(false);
-    expect(bridge.pending()).toHaveLength(0);
   });
 });

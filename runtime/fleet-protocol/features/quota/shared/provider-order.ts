@@ -82,22 +82,3 @@ export function sanitizeProviderOrder(value: unknown): ProviderId[] {
 export function sameProviderOrder(left: readonly ProviderId[], right: readonly ProviderId[]): boolean {
   return left.length === right.length && left.every((id, index) => id === right[index]);
 }
-
-/** 한 칸 이웃과 바꾼다. 줄의 끝이면 순서를 바꾸지 않는다. */
-export function shiftProviderOrder(
-  order: readonly ProviderId[],
-  id: ProviderId,
-  delta: -1 | 1,
-): ProviderId[] {
-  const next = sanitizeProviderOrder([...order]);
-  const from = next.indexOf(id);
-  const to = from + delta;
-  if (from < 0 || to < 0 || to >= next.length) return next;
-  const swapped = next.slice();
-  const moving = swapped[from];
-  const neighbor = swapped[to];
-  if (moving === undefined || neighbor === undefined) return next;
-  swapped[from] = neighbor;
-  swapped[to] = moving;
-  return swapped;
-}

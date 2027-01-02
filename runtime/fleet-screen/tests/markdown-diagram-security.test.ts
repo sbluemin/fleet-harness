@@ -528,7 +528,7 @@ describe("openui hydrator containment", () => {
   }
 
   it("matches the native final card content and enabled actions in the shared examples", async () => {
-    const { openUIDropped, openUIFeedbackNote } = await import("@fleet-console/openui/feedback");
+    const { openUIFeedbackNote } = await import("@fleet-console/openui/feedback");
     const { prune } = await import("@fleet-console/openui/prune");
     const fences = examples.map(({ source }) => ["```openui-lang", source, "```"].join("\n"));
     const blocks = await hydrated(fences.join("\n\n"), {
@@ -559,7 +559,7 @@ describe("openui hydrator containment", () => {
       const note = openUIFeedbackNote(fences[index]!);
       expect(!!note, id).toBe(!!feedback);
       expect(!!note?.includes("format corrected"), id).toBe(feedback === "corrected" || feedback === "both");
-      expect(openUIDropped(fences[index]!).length > 0, id).toBe(feedback === "omitted" || feedback === "both");
+      expect(!!note?.includes("(omitted)"), id).toBe(feedback === "omitted" || feedback === "both");
     }
   });
 

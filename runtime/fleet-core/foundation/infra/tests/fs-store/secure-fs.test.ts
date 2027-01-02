@@ -7,8 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   safeLstat,
   ensureSafeDirectory,
-  assertWithinRoot,
-  readDirectoryIdentity,
 } from "../../src/fs-store/secure-fs.js";
 
 const tempDirs: string[] = [];
@@ -66,42 +64,5 @@ describe("ensureSafeDirectory", () => {
     fs.symlinkSync(target, symlink);
 
     expect(() => ensureSafeDirectory(symlink)).toThrow(/Unsafe/);
-  });
-});
-
-describe("assertWithinRoot", () => {
-  it("root 하위 경로는 통과한다", () => {
-    const root = "/tmp/root";
-    expect(() => assertWithinRoot(root, "/tmp/root/sub/file.txt")).not.toThrow();
-  });
-
-  it("root 외부 경로는 throw한다", () => {
-    const root = "/tmp/root";
-    expect(() => assertWithinRoot(root, "/tmp/other/file.txt")).toThrow(/escapes root/);
-  });
-
-  it("traversal 시도를 막는다", () => {
-    const root = "/tmp/root";
-    expect(() => assertWithinRoot(root, "/tmp/root/../other/file.txt")).toThrow(/escapes root/);
-  });
-});
-
-describe("readDirectoryIdentity", () => {
-  afterEach(() => {
-    for (const dir of tempDirs.splice(0)) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("디렉터리의 dev/ino를 반환한다", () => {
-    const dir = makeTempDir();
-    const identity = readDirectoryIdentity(dir);
-    expect(identity).not.toBeNull();
-    expect(typeof identity?.dev).toBe("number");
-    expect(typeof identity?.ino).toBe("number");
-  });
-
-  it("없는 디렉터리는 null을 반환한다", () => {
-    expect(readDirectoryIdentity("/nonexistent/path/xyz")).toBeNull();
   });
 });

@@ -4,8 +4,8 @@ import modelsData from "../models.json" with { type: "json" };
 import { claudeAutoCompactTarget, claudeModelAutoCompactWindows, compactThresholdTokens } from "../src/context.js";
 import { loadoutMetrics } from "../src/fleet/model-loadout.js";
 import {
-  applyClaudeNativeModels, catalogModelRuntime, catalogProviderDefault, findCatalogModel, catalogModelIntelligence, CATALOG_MODELS, CATALOG_ROLE_THRESHOLDS,
-  catalogModelQualifiesForRole, parseCatalogModelsRegistry, recommendedCatalogModelRole, recommendedModelRole, runtimeNativeModel,
+  applyClaudeNativeModels, catalogModelRuntime, findCatalogModel, catalogModelIntelligence, CATALOG_MODELS, CATALOG_ROLE_THRESHOLDS,
+  catalogModelQualifiesForRole, parseCatalogModelsRegistry, recommendedModelRole, runtimeNativeModel,
 } from "../src/models.js";
 
 describe("model catalog", () => {
@@ -82,7 +82,6 @@ describe("model catalog", () => {
 
   it("keeps stored Codex choices on their CLI model and actual 500k window", () => {
     const models = CATALOG_MODELS.filter((model) => model.provider === "codex");
-    expect(catalogProviderDefault("codex").id).toBe("codex--gpt-6.3-astra");
     expect(models.map((model) => model.id)).not.toContain("codex--gpt-6.2-astra");
     expect(runtimeNativeModel("codex--gpt-6.2-astra", "high")).toEqual({ runtime: "codex", model: "gpt-6.3-astra", effort: "high" });
     for (const model of models) {
@@ -166,8 +165,8 @@ describe("model catalog", () => {
     // Claude 가족은 단일 1M 카탈로그 id로 점수를 찾는다. 점수가 없는 강도는 추천하지 않는다.
     const opus = catalogModelIntelligence("claude--opus-1m");
     expect(opus?.scores.max).toBeTypeOf("number");
-    expect(recommendedCatalogModelRole("claude--opus-1m", "max")).toBe(recommendedModelRole(opus?.scores.max));
-    expect(recommendedCatalogModelRole("antigravity--gemini-pro-orchestrator-neon", "high")).toBeUndefined();
+    expect(recommendedModelRole(opus?.scores.max)).toBe("overseer");
+    expect(recommendedModelRole(catalogModelIntelligence("antigravity--gemini-pro-orchestrator-neon")?.scores.high)).toBeUndefined();
   });
 
   it("gives every name of a Claude model the same auto-compact window", () => {

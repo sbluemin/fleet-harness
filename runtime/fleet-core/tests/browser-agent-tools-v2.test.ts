@@ -9,7 +9,7 @@ import { createBrowserToolSpecs } from "../features/browser/host/tools.js";
 import { BrowserPolicyError, BrowserService } from "../features/browser/host/service.js";
 import type { CdpEvent, CdpListener } from "../features/browser/host/cdp.js";
 import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
-import { actOnBrowser, finalizeAmbiguousCandidates, filterAccessibilityLines } from "../features/browser/host/semantic.js";
+import { actOnBrowser, finalizeAmbiguousCandidates, filterAccessibilityLinesWithTotal } from "../features/browser/host/semantic.js";
 import { resolveBrowserAllowedUploadRoots } from "../core/host/bootstrap/server.js";
 
 const OBJECTIVE = "global";
@@ -240,11 +240,11 @@ describe("browser agent tools v2 (A1~A3, F1, C2 handoff schema)", () => {
     const treeText = lines.join("\n");
 
     for (const num of [42, 57, 76]) {
-      const hits = filterAccessibilityLines(treeText, `검증 항목 ${num}`);
+      const hits = filterAccessibilityLinesWithTotal(treeText, `검증 항목 ${num}`).hits;
       expect(hits).toEqual([`- link "검증 항목 ${num}" [ref_o1_${num + 3}]`]);
     }
     // Searching a ref string via query must not match
-    expect(filterAccessibilityLines(treeText, "ref_o1_42")).toEqual([]);
+    expect(filterAccessibilityLinesWithTotal(treeText, "ref_o1_42").hits).toEqual([]);
 
     const service = makeBaseService({
       readPage: async () => ({ text: treeText, refs: 153, truncated: false, total: treeText.length, observationId: "o1" }),

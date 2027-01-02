@@ -49,11 +49,6 @@ function diagnostics(reply: string) {
   });
 }
 
-/** 표현만 고친 항목은 누락에 포함하지 않는다. */
-export function openUIDropped(reply: string): readonly OpenUIDropped[] {
-  return diagnostics(reply).filter((item) => !item.corrected).map(({ block, element, reason }) => ({ block, element, reason }));
-}
-
 /** 다음 턴 입력에 붙일 모델용 영어 메모. 진단이 없으면 null. 채팅에 표시하지 않는다. */
 export function openUIFeedbackNote(reply: string): string | null {
   const items = diagnostics(reply);

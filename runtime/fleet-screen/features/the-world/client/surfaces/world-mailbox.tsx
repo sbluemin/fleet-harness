@@ -241,18 +241,6 @@ export function computeMailboxCounts(
 }
 
 /**
- * 읽지 않은 완료 소식·사령관 보고 건수 계산기 (3D 금색 봉투 · 접근 안내 · HUD 우체통 기준).
- */
-export function computeMailboxUnreadCount(
-  questData: WorldQuestBoardData,
-  readKeys: readonly string[],
-  reportItems?: readonly WorldMailboxItem[],
-  consoleReadWatermarks?: ReadonlyMap<string, number>,
-): number {
-  return computeMailboxCounts(questData, readKeys, reportItems, consoleReadWatermarks).unreadNews;
-}
-
-/**
  * 다크 크리스탈 Starlight Glass 「함대 우체통」 모달 (`React.memo`).
  *
  * - 섹션 1: 결재 대기 편지 (사령관 Pending Asks 1클릭 응답 + 실행 승인 바로가기)

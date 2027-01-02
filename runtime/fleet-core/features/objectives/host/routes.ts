@@ -59,7 +59,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
   const receipts = createSendReceipts(ctx.paths.consoleFile("objectivesSendReceipts"), "objectives");
   const actions = createObjectiveActions(ctx, store, launch, "human");
   const checkComputer = (req: http.IncomingMessage) => () => computerReferenceAllowed(ctx.composerTools, req);
-  const { unlessBusy, steerable, edited } = actions;
+  const { steerable, edited } = actions;
   const json = <S extends z.ZodTypeAny>(schema: S, run: (body: z.output<S>, req: http.IncomingMessage) => Promise<unknown> | unknown, operation?: string): RouteHandler => async ({ req, res }) => {
     if (req.method !== "POST") { ctx.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.security.isTerminalAuthorized(req)) { ctx.http.writeJson(res, 401, { error: "unauthorized" }); return true; }

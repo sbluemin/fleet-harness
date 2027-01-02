@@ -10,7 +10,6 @@ import type { CleanupPort } from "@fleet-console/infra/http/host-ports";
 import type { ConsolePathPort } from "../../commodore/host/theaters/path-port.js";
 import type { RuntimeSession } from "@fleet-console/agent-runtime/canonical";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
-import path from "node:path";
 import { bundledClaudeExecutablePath, readClaudeSupportedModels } from "@fleet-console/agent-runtime/claude";
 import {
   createClaudeNativeModelSync,
