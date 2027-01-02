@@ -580,7 +580,7 @@ function CompanionAdmiralStageContent({
   const ct = getCommodoreT(language);
   const partnerView = useCommodoreView(commodoreId);
   const partnerName = useCommodoreName(commodoreId ?? "", ct);
-  const memberSessions = useTaskforceContextSessions(partner?.members, language === "ko" ? "ko" : "en", turnTo);
+  const memberSessions = useTaskforceContextSessions(fleetFeed ? undefined : partner?.members, language === "ko" ? "ko" : "en", turnTo);
   const session: ContextRailSession = partnerId === null
     ? admiralContextSession(admiralName, snap.state?.run.context, language)
     : commodoreId === null
@@ -685,7 +685,7 @@ function CompanionAdmiralStageContent({
                 backToFeed={backToFeed}
                 flightRef={flightRef}
                 session={commanderSession ?? session}
-                memberSessions={taskforceId === null && !fleetFeed || commander ? undefined : memberSessions}
+                memberSessions={taskforceId === null || commander ? undefined : memberSessions}
                 admiralFace={admiralFace}
                 admiralWaiting={admiralWaiting}
                 onPick={pickPartner}

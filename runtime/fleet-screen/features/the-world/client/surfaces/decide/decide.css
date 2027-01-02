@@ -30,7 +30,7 @@
 .twk-decide:focus-visible { box-shadow: var(--twk-edge-line), var(--twk-shade); }
 
 .twk-decide-queue { display: flex; gap: 2px; min-width: 0; max-width: 300px; overflow-x: auto; scrollbar-width: none; }
-.twk .twk-decide-turn { position: relative; display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; transition: background var(--twk-go); }
+.twk .twk-decide-turn { position: relative; display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; transition: background var(--twk-go); }
 .twk .twk-decide-turn:hover { background: var(--twk-wash); }
 .twk .twk-decide-turn.is-on { background: var(--twk-hl); box-shadow: inset 0 0 0 2px var(--twk-star2); }
 .twk-decide-turn.is-later:not(.is-on) { opacity: 0.5; }

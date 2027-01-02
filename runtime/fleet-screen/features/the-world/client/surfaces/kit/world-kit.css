@@ -412,7 +412,6 @@
 :is(.twk-row:hover, .twk-row:focus-within, .twk-row.is-on, .twk-row.is-open) > .twk-acts { opacity: 1; }
 @media (hover: none) { .twk-acts { opacity: 1; } }
 
-/* 보기 하나 고르기 */
 
 /* 펼쳐 고르기(`WorldPanelSelect`). 목록은 창 밖에 뜬다. */
 .twk-select-wrap { display: inline-flex; flex: none; min-width: 0; }

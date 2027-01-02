@@ -635,7 +635,15 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
               : partner ? <PartnerFace partner={partner} size={AVATAR_PX} /> : null}
           </span>
         </button>
-        <AvatarContextPill
+        {partner?.fleetFeed ? (
+          // 여러 대화를 모은 것이라 얼마나 찼는지 가리킬 것이 없다. 이름과 몇 명인지만 선다.
+          <span key={partnerId} className="conversation-pill conversation-avatar-pill avatar-context-trigger companion-partner-plate" style={taskforceAccent}>
+            <span className="conversation-pill-details">
+              <span className="conversation-pill-title is-avatar-tone">{partner.name}</span>
+              <span className="conversation-pill-sub avatar-context-count">· {text.people(partner.members?.length ?? 0)}</span>
+            </span>
+          </span>
+        ) : <AvatarContextPill
           key={partnerId ?? "admiral"}
           session={session}
           members={memberSessions}
@@ -644,7 +652,7 @@ export function CompanionPartnerHeader({ language, partnerId, partners, commande
           titleTone={partnerId !== null}
           titleMark={commander ? <SwarmGlyph mode={commander.mode} /> : null}
           titleEnd={<MachineChip server={(commander ?? partner)?.server ?? null} />}
-        />
+        />}
         {caller ? (
           <div
             key={caller.id}
