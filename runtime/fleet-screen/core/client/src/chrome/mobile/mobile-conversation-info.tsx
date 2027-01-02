@@ -1,5 +1,5 @@
 import { SwarmGlyph } from "../../../../../features/objectives/client/swarm-glyph.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
@@ -14,13 +14,11 @@ import { useObjectiveMobileRowValues } from "../../../../../features/objectives/
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { ConversationAvatar, conversationStateWord, useMobileConversationOf } from "./mobile-conversation-row.js";
 import { MobileIcon } from "./mobile-icons.js";
-import { isMobileReducedMotion } from "./mobile-motion.js";
 import { objectiveRecordHarnessLabel } from "./mobile-objective-label.js";
 import { closeMobileConversationInfo } from "./mobile-objective-url.js";
+import { MobileSegmentedTabs } from "./mobile-segmented-tabs.js";
 import { conversationTabId, pushMobileSheet, setMobileDestination, useMobileDestination, useMobileObjectiveMenu } from "./mobile-store.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
-import "./mobile-conversation.css";
-import "./mobile-overlay-motion.css";
 
 type InfoTab =
   | { readonly kind: "info"; readonly id: "info"; readonly title: string }
@@ -101,14 +99,6 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     ?? (tabId === LEGACY_MEMBERS_TAB_ID ? tabs.find((item) => item.kind === "pane" && item.id.endsWith(":crew")) : undefined)
     ?? tabs.find((item) => item.kind === "pane" && item.routeId === tabId && item.selected)
     ?? tabs[0]!;
-  const tabIndex = Math.max(0, tabs.findIndex((item) => item.id === tab.id));
-  const prevTabRef = useRef({ id: tab.id, index: tabIndex });
-  const tabMotionRef = useRef("");
-  if (prevTabRef.current.id !== tab.id) {
-    tabMotionRef.current = tabIndex >= prevTabRef.current.index ? " mobile-ov-tab-forward" : " mobile-ov-tab-backward";
-    prevTabRef.current = { id: tab.id, index: tabIndex };
-  }
-  const tabMotionClass = tabMotionRef.current;
   // 주소로 들어온 보기는 플러그인에 적용한다. 반대로 본문 동작이 보기를 바꾸면 그 선택을 주소에 남긴다.
   const paneNavigation = useRef<{ readonly route: string; selected: string } | null>(null);
   useEffect(() => {
@@ -165,92 +155,19 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     } : {}),
   });
 
-  const screenRef = useRef<HTMLElement | null>(null);
-  const [scrolled, setScrolled] = useState(false);
-  const handleScroll = useCallback(() => {
-    const next = (screenRef.current?.scrollTop ?? 0) > 4;
-    setScrolled((prev) => (prev === next ? prev : next));
-  }, []);
-  const mountedTabRef = useRef(tab.id);
-  useLayoutEffect(() => {
-    if (mountedTabRef.current === tab.id) return;
-    mountedTabRef.current = tab.id;
-    const screen = screenRef.current;
-    if (screen && screen.scrollTop > 0) screen.scrollTop = 0;
-    setScrolled(false);
-  }, [tab.id]);
+  const segmentItems = useMemo(() => tabs.map((item) => ({
+    id: item.id,
+    title: item.title,
+    alert: item.kind === "pane" && item.id.endsWith(":crew") && rowValues.crew?.tone === "awaiting",
+  })), [rowValues.crew?.tone, tabs]);
 
-  const segmentsRef = useRef<HTMLDivElement | null>(null);
-  const tabButtonRefs = useRef(new Map<string, HTMLButtonElement>());
-  const tabInnerRefs = useRef(new Map<string, HTMLSpanElement>());
-  const indicatorRef = useRef<HTMLSpanElement | null>(null);
-  const indicatorReadyRef = useRef(false);
-  const activeTabRef = useRef({ id: tab.id, index: tabIndex, count: tabs.length });
-  activeTabRef.current = { id: tab.id, index: tabIndex, count: tabs.length };
-  const hasSegmented = tabs.length > 1;
-  useLayoutEffect(() => {
-    const frame = screenRef.current?.closest(".mobile-frame");
-    if (!frame) return;
-    if (hasSegmented) frame.setAttribute("data-info-bar", "segmented");
-    else if (scrolled) frame.setAttribute("data-info-bar", "scrolled");
-    else frame.removeAttribute("data-info-bar");
-    return () => { frame.removeAttribute("data-info-bar"); };
-  }, [hasSegmented, scrolled]);
-  const tabIdsKey = tabs.map((item) => `${item.id}:${item.title}`).join("|");
-  const syncIndicator = useCallback((animate: boolean) => {
-    const navEl = segmentsRef.current;
-    const indicatorEl = indicatorRef.current;
-    if (!navEl || !indicatorEl) return;
-    const { id: activeId, index: activeIndex, count: tabCount } = activeTabRef.current;
-    const innerEl = tabInnerRefs.current.get(activeId) ?? tabButtonRefs.current.get(activeId);
-    if (!innerEl) return;
-    const navRect = navEl.getBoundingClientRect();
-    const innerRect = innerEl.getBoundingClientRect();
-    const instant = !animate || isMobileReducedMotion();
-    indicatorEl.style.transition = instant ? "none" : "";
-    if (navRect.width <= 0 || innerRect.width <= 0) {
-      indicatorEl.style.width = `${100 / Math.max(1, tabCount)}%`;
-      indicatorEl.style.transform = `translate3d(${activeIndex * 100}%, 0, 0)`;
-    } else {
-      const left = innerRect.left - navRect.left + navEl.scrollLeft;
-      indicatorEl.style.width = `${Math.round(innerRect.width * 100) / 100}px`;
-      indicatorEl.style.transform = `translate3d(${Math.round(left * 100) / 100}px, 0, 0)`;
-    }
-    indicatorEl.dataset.ready = "true";
-    if (instant) {
-      void indicatorEl.offsetWidth;
-      indicatorEl.style.transition = "";
-    }
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!hasSegmented) {
-      indicatorReadyRef.current = false;
-      return;
-    }
-    const animate = indicatorReadyRef.current;
-    syncIndicator(animate);
-    indicatorReadyRef.current = true;
-  }, [hasSegmented, syncIndicator, tab.id, tabIdsKey]);
-
-  useEffect(() => {
-    const navEl = segmentsRef.current;
-    if (!navEl || !hasSegmented) return;
-    let lastWidth = Math.round(navEl.getBoundingClientRect().width);
-    const resyncIfResized = () => {
-      const nextWidth = Math.round(navEl.getBoundingClientRect().width);
-      if (nextWidth === lastWidth) return;
-      lastWidth = nextWidth;
-      syncIndicator(false);
-    };
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", resyncIfResized);
-      return () => window.removeEventListener("resize", resyncIfResized);
-    }
-    const observer = new ResizeObserver(resyncIfResized);
-    observer.observe(navEl);
-    return () => observer.disconnect();
-  }, [hasSegmented, syncIndicator]);
+  const handleSelectTab = useCallback((id: string) => {
+    const picked = tabs.find((item) => item.id === id);
+    if (!picked) return;
+    if (picked.kind === "pane" && picked.external) { picked.select?.(); return; }
+    if (picked.kind === "pane") picked.select?.();
+    setTabId(picked.id);
+  }, [setTabId, tabs]);
 
   const infoBody = tab.kind === "info" ? (
           <>
@@ -302,47 +219,12 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     </div>
   );
   return (
-    <section
-      ref={screenRef}
-      className={`mobile-info-screen${tabs.length > 1 ? " is-segmented" : ""}`}
-      data-scrolled={scrolled ? "true" : undefined}
-      onScroll={handleScroll}
-    >
-      {tabs.length > 1 ? (
-        <nav className="mobile-info-segments" aria-label={t("mobile.info.tabsAria")}>
-          <div ref={segmentsRef} className="mobile-info-segments-row" role="tablist" aria-label={t("mobile.info.tabsAria")}>
-            {tabs.map((item) => {
-              const active = item.id === tab.id;
-              const hasAlert = item.kind === "pane" && item.id.endsWith(":crew") && rowValues.crew?.tone === "awaiting";
-              return (
-                <button
-                  key={item.id}
-                  ref={(node) => { if (node) tabButtonRefs.current.set(item.id, node); else tabButtonRefs.current.delete(item.id); }}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-press="r1"
-                  className={`mobile-info-seg${active ? " is-on" : ""}`}
-                  onClick={() => {
-                    if (item.kind === "pane" && item.external) { item.select?.(); return; }
-                    if (item.kind === "pane") item.select?.();
-                    setTabId(item.id);
-                  }}
-                >
-                  <span
-                    className="mobile-info-seg-inner"
-                    ref={(node) => { if (node) tabInnerRefs.current.set(item.id, node); else tabInnerRefs.current.delete(item.id); }}
-                  >
-                    <span>{item.title}</span>
-                    {hasAlert ? <span className="mobile-info-seg-dot" aria-hidden="true" /> : null}
-                  </span>
-                </button>
-              );
-            })}
-            <span ref={indicatorRef} className="mobile-info-seg-indicator" aria-hidden="true" />
-          </div>
-        </nav>
-      ) : (
+    <MobileSegmentedTabs
+      tabs={segmentItems}
+      activeTabId={tab.id}
+      onSelectTab={handleSelectTab}
+      tabsAriaLabel={t("mobile.info.tabsAria")}
+      header={(
         <div className="mobile-info-hero">
           <ConversationAvatar conversation={conversation} size={110} />
           <button type="button" data-press="r1" className="mobile-info-title" onClick={() => pushMobileSheet({ kind: "rename", objectiveId: objectiveRecord.id })}>
@@ -351,8 +233,9 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
           </button>
         </div>
       )}
-      <div key={tab.id} className={`mobile-info-body${tabMotionClass}`}>{infoBody}</div>
-    </section>
+    >
+      {infoBody}
+    </MobileSegmentedTabs>
   );
 }
 
