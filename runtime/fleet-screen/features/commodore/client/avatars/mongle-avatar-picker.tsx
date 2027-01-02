@@ -45,6 +45,7 @@ interface MongleAvatarPickerProps {
   readonly onReset: () => void;
   readonly onCancel: () => void;
   readonly onApply: () => void;
+  readonly showActions?: boolean;
   readonly className?: string;
 }
 
@@ -135,7 +136,7 @@ export function MonglePreviewStates({ previewState, label, states, onPreviewStat
   );
 }
 
-export function MongleAvatarPicker({ role, base, tone, previewState, locale, labels, dirty, busy = false, onBase, onTone, onPreviewState, onReroll, onReset, onCancel, onApply, className }: MongleAvatarPickerProps) {
+export function MongleAvatarPicker({ role, base, tone, previewState, locale, labels, dirty, busy = false, onBase, onTone, onPreviewState, onReroll, onReset, onCancel, onApply, showActions = true, className }: MongleAvatarPickerProps) {
   return (
     <div className={["mongle-picker", className].filter(Boolean).join(" ")} role="group" aria-label={labels.heading}>
       <div className="mongle-picker-head">
@@ -148,10 +149,12 @@ export function MongleAvatarPicker({ role, base, tone, previewState, locale, lab
       <MongleBaseGrid role={role} base={base} tone={tone} locale={locale} label={labels.baseGroup} promotedLabel={role === "commodore" ? labels.promotedGroup : undefined} onBase={onBase} />
       <MongleToneDots base={base} tone={tone} label={labels.toneGroup} names={labels.tones} lockedLabel={labels.toneLocked} onTone={onTone} />
       <MonglePreviewStates previewState={previewState} label={labels.preview} states={labels.states} onPreviewState={onPreviewState} />
-      <div className="mongle-picker-actions">
-        <button type="button" className="fc-btn fc-btn--secondary mongle-picker-button" onClick={onCancel}>{labels.cancel}</button>
-        <button type="button" className="fc-btn fc-btn--primary mongle-picker-button" disabled={!dirty || busy} onClick={onApply}>{labels.apply}</button>
-      </div>
+      {showActions ? (
+        <div className="mongle-picker-actions">
+          <button type="button" className="fc-btn fc-btn--secondary mongle-picker-button" onClick={onCancel}>{labels.cancel}</button>
+          <button type="button" className="fc-btn fc-btn--primary mongle-picker-button" disabled={!dirty || busy} onClick={onApply}>{labels.apply}</button>
+        </div>
+      ) : null}
     </div>
   );
 }
