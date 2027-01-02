@@ -1,0 +1,320 @@
+/*
+ * 결정 서랍과, 콘솔과 함께 쓰는 답하기 부품이 월드에서 입는 옷.
+ *
+ * 부품(`.approval-card`, `.group-card`, `.commodore-person-inbox-detail`, `.taskforce-paused`)의 마크업과 콘솔 모습은 그대로다.
+ * 여기서는 `.twk-decide-card` 안에서만 색 토큰을 월드 것으로 바꾸고, 보내는 버튼을 스크롤 밖 창 바닥(오른쪽 12px, 아래 12px)에 세운다.
+ * 버튼이 창에 붙으려면 카드와 창 사이에 `position`이나 `container-type`을 가진 것이 없어야 한다.
+ */
+.twk-name[data-tone="crimson"] { --twk-h: 25; }
+.twk-name[data-tone="amber"] { --twk-h: 82; }
+.twk-name[data-tone="moss"] { --twk-h: 145; }
+.twk-name[data-tone="teal"] { --twk-h: 190; }
+.twk-name[data-tone="cerulean"] { --twk-h: 235; }
+.twk-name[data-tone="indigo"] { --twk-h: 278; }
+.twk-name[data-tone="plum"] { --twk-h: 318; }
+.twk-name[data-tone="rose"] { --twk-h: 352; }
+
+/* ── 서랍 ── */
+.twk-decide,
+.twk-rounds {
+  position: absolute;
+  top: var(--world-drawer-top, 12px);
+  left: var(--world-drawer-start, 12px);
+  z-index: 8;
+  width: 420px;
+  max-width: var(--world-drawer-max-width, calc(100% - 24px));
+  max-height: calc(100% - var(--world-drawer-top, 12px) - 12px);
+  pointer-events: auto;
+}
+
+.twk-decide:focus-visible { box-shadow: var(--twk-edge-line), var(--twk-shade); }
+
+.twk-decide-queue { display: flex; gap: 2px; min-width: 0; max-width: 300px; overflow-x: auto; scrollbar-width: none; }
+.twk .twk-decide-turn { position: relative; display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; transition: background var(--twk-go); }
+.twk .twk-decide-turn:hover { background: var(--twk-wash); }
+.twk .twk-decide-turn.is-on { background: var(--twk-hl); box-shadow: inset 0 0 0 2px var(--twk-star2); }
+.twk-decide-turn.is-later:not(.is-on) { opacity: 0.5; }
+.twk-decide-turn.is-done::after {
+  content: "✓";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--twk-done);
+  color: var(--twk-solid);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  line-height: 15px;
+  text-align: center;
+}
+
+.twk-decide-face { background: var(--twk-wash2); color: var(--twk-ink2); }
+.twk-decide-body { flex: 1; padding: 4px 12px 12px 16px; }
+.twk-decide-who { gap: 10px; }
+.twk-decide-who .twk-name { display: block; }
+.twk .twk-decide-go { display: grid; flex: none; border-radius: 50%; }
+.twk .twk-decide-about { display: block; max-width: 100%; border-radius: 4px; color: var(--twk-ink2); font-size: var(--t-sm); }
+.twk .twk-decide-about:hover:not(:disabled) { color: var(--twk-ink); text-decoration: underline; text-underline-offset: 3px; }
+.twk-decide-lead { margin-top: 12px; }
+.twk .twk-decide-lead { margin-block: 12px 0; }
+.twk-decide-foot { display: flex; flex: none; align-items: center; gap: 6px; min-height: 64px; padding: 12px; }
+.twk-decide:has(.approval-action-btns > :nth-child(4)) .twk-decide-foot { min-height: 100px; }
+.twk-decide-done { display: flex; flex-direction: column; align-items: center; padding: 8px 20px 28px; text-align: center; }
+.twk-decide-done > h3 { margin-top: 8px; }
+
+/* ── 카드의 색 ── */
+.twk-decide-card {
+  --text-primary: var(--twk-ink);
+  --text-secondary: var(--twk-ink2);
+  --text-tertiary: var(--twk-ink2);
+  --text-on-brass: var(--twk-star-ink);
+  --canvas-abyss: var(--twk-star-ink);
+  --hairline: var(--twk-line);
+  --hairline-strong: var(--twk-line);
+  --control-wash: var(--twk-wash);
+  --control-wash-hover: var(--twk-wash2);
+  --wash-hover: var(--twk-wash);
+  --surface-panel: var(--twk-wash);
+  --surface-panel-raised: var(--twk-wash);
+  --brass: var(--twk-star2);
+  --warn: var(--twk-ask);
+  --warn-ink: var(--twk-ask);
+  --coral: var(--twk-err);
+  --coral-ink: var(--twk-err);
+  --positive: var(--twk-done);
+  --positive-ink: var(--twk-done);
+  --focus-face: 0 0 0 2px var(--twk-star);
+  counter-reset: twk-pick;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+
+/* ── 카드의 틀: 창이 이미 한 장이므로 면과 테두리를 걷는다 ── */
+.twk-decide-card :is(.approval-card, .group-card, .commodore-person-inbox-detail, .admiral-approval-card) {
+  display: block;
+  position: static;
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--twk-ink);
+  font: inherit;
+}
+
+/* 누가 무엇을 묻는지는 창의 머리가 이미 말한다. */
+.twk-decide-card :is(.approval-card.is-decision > .approval-card-top, .group-card-head, .group-card-handed-label) { display: none; }
+.twk-decide-card .the-world-asks-stack { display: contents; }
+.twk-decide-card .approval-glyph { display: none; }
+.twk-decide-card .approval-card-top { align-items: baseline; }
+.twk-decide-card .approval-card-title { font-size: var(--t-lg); line-height: 1.45; white-space: normal; }
+.twk-decide-card .approval-card-from { font-size: var(--t-sm); white-space: normal; }
+.twk-decide-card .approval-card-life { align-self: flex-start; font-size: var(--t-sm); font-weight: var(--weight-bold); }
+.twk-decide-card :is(.approval-lead, .approval-effect, .approval-replaced, .group-card-handed, .group-card-route, .group-card-source, .commodore-person-inbox-sub) {
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: var(--twk-ink2);
+  font-size: var(--t-sm);
+}
+.twk-decide-card .approval-card:not(.is-decision) .approval-lead { margin-top: 8px; color: var(--twk-ink); font-size: var(--t-md); }
+.twk-decide-card :is(.approval-effect, .approval-replaced, .group-card-route, .group-card-source) { margin-top: 8px; }
+
+.twk-decide-card .approval-diff { display: grid; gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--twk-wash); box-shadow: none; font-size: var(--t-md); line-height: 1.5; }
+.twk-decide-card .approval-diff-line { display: block; padding: 0; border: 0; }
+.twk-decide-card .approval-diff-tag { display: block; padding: 0; color: var(--twk-ink3); font-size: var(--t-sm); }
+.twk-decide-card .approval-diff-line:not(.is-after) .approval-diff-body { color: var(--twk-ink2); }
+.twk-decide-card .approval-diff del { color: var(--twk-ink3); text-decoration-color: var(--twk-err); }
+.twk-decide-card .approval-diff ins { background: color-mix(in oklab, var(--twk-done) 16%, transparent); color: inherit; }
+
+/* ── 질문 ── */
+.twk-decide-card .group-card-question {
+  display: grid;
+  container-type: normal;
+  grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr));
+  gap: 4px;
+  margin: 0;
+}
+.twk-decide-card .group-card-question > * { grid-column: 1 / -1; min-width: 0; }
+.twk-decide-card .group-card-question + .group-card-question { margin-top: 14px; }
+.twk-decide-card .group-card-header { padding: 0; background: none; color: var(--twk-ink2); font-size: var(--t-sm); font-weight: var(--weight-regular); }
+.twk-decide-card .group-card-title { margin: 0 0 6px; color: var(--twk-ink); font-size: var(--t-lg); font-weight: var(--weight-bold); line-height: 1.45; letter-spacing: -0.015em; }
+/* 하나 고르기는 번호만으로 안다. 여러 개 고를 수 있을 때만 말한다. */
+.twk-decide-card .group-card-question:has([data-single]) > .group-card-header { display: none; }
+.twk-decide-card :is(.approval-lead, .group-card-handed) ~ * .group-card-question:first-of-type > .group-card-title,
+.twk-decide-card .group-card-handed + .group-card-question > .group-card-title { margin-top: 4px; }
+.twk-decide-card .group-card-choice {
+  counter-increment: twk-pick;
+  justify-content: center;
+  gap: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--twk-wash);
+  color: var(--twk-ink);
+  font-size: var(--t-md);
+  transition: background var(--twk-go);
+  cursor: var(--tw-cursor-pointer, pointer);
+}
+.twk-decide-card .group-card-choice:hover:not(.is-disabled) { background: var(--twk-wash2); }
+.twk-decide-card .group-card.is-decision .group-card-choice.is-on { background: var(--twk-hl); box-shadow: inset 0 0 0 1.5px var(--twk-star2); font-weight: inherit; }
+.twk-decide-card .group-card-choice-pick { align-items: center; gap: 10px; font-weight: var(--weight-bold); }
+.twk-decide-card .group-card-choice-sub { padding-left: 30px; color: var(--twk-ink2); font-size: var(--t-sm); }
+
+/* 번호는 누르는 키다. 고른 것은 바탕색으로 알린다. 부품의 점과 체크는 자리만 접는다. */
+.twk-decide-card .group-card .group-card-key,
+.twk-decide-card .group-card.is-decision .group-card-choice.is-on .group-card-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--twk-wash2);
+  color: var(--twk-ink2);
+  font-family: inherit;
+  font-size: 0;
+}
+.twk-decide-card .group-card.is-decision .group-card-choice.is-on .group-card-key { background: var(--twk-star); color: var(--twk-star-ink); }
+.twk-decide-card .group-card-key::before { content: counter(twk-pick); font-size: var(--t-sm); font-weight: var(--weight-bold); line-height: 1; }
+
+/* 설명이 없는 여러 개 고르기는 나란히 놓는다. */
+.twk-decide-card .group-card-question:not(:has(.group-card-choice-sub, [data-single])) > .group-card-choice { grid-column: auto; }
+
+.twk-decide-card .group-card-own-row { display: contents; }
+.twk-decide-card .group-card-own {
+  grid-column: 1 / -1;
+  height: 36px;
+  margin-top: 2px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  outline: 0;
+  background: var(--twk-wash);
+  color: var(--twk-ink);
+  font-size: var(--t-md);
+}
+.twk-decide-card .group-card-own::placeholder { color: var(--twk-ink3); opacity: 1; }
+.twk-decide-card .group-card-own:focus,
+.twk-decide-card textarea:focus { box-shadow: inset 0 0 0 1.5px var(--twk-ink3); }
+
+.twk-decide-card textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  outline: 0;
+  background: var(--twk-wash);
+  color: var(--twk-ink);
+  font: inherit;
+  resize: none;
+}
+
+/* ── 누르는 것 ── */
+.twk-decide-card :is(.approval-btn, .group-card-send, .taskforce-paused .fc-btn) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  min-height: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--twk-r1);
+  background: none;
+  box-shadow: none;
+  color: var(--twk-ink);
+  font-size: var(--t-md);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  cursor: var(--tw-cursor-pointer, pointer);
+  transition: background var(--twk-go), opacity var(--twk-go);
+}
+.twk-decide-card :is(.approval-btn, .group-card-send):hover:not(:disabled) { background: var(--twk-wash2); }
+.twk-decide-card :is(.approval-btn, .group-card-send, .fc-btn):disabled { opacity: 0.4; cursor: default; }
+.twk-decide-card :is(.approval-btn, .group-card-send, .fc-btn):focus-visible { box-shadow: 0 0 0 2px var(--twk-star); }
+.twk-decide-card :is(.approval-btn.is-primary, .group-card-foot > .group-card-send:not(.is-quiet), .group-card-own-row > .group-card-send, .taskforce-paused .fc-btn) {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--twk-star);
+  color: var(--twk-star-ink);
+}
+.twk-decide-card :is(.approval-btn.is-primary, .group-card-foot > .group-card-send:not(.is-quiet), .group-card-own-row > .group-card-send, .taskforce-paused .fc-btn):hover:not(:disabled) { background: var(--twk-star2); }
+
+.twk-decide-card .group-card-own-row > .group-card-send::after {
+  content: "Enter" / "";
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--twk-star-ink) 14%, transparent);
+  font-size: var(--t-sm);
+  line-height: 20px;
+}
+
+/* 창 바닥에 선다. */
+.twk-decide-card :is(.approval-action-btns, .group-card-own-row > .group-card-send, .group-card-foot:has(> .group-card-send:not(.is-quiet)), .taskforce-paused > span:last-child) {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 1;
+}
+.twk-decide-card .approval-action-btns,
+.twk-decide-card .group-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; max-width: calc(100% - 96px); margin: 0; }
+.twk-decide-card .group-card-foot:has(> .group-card-send:not(.is-quiet)) > :is(.group-card-route, span:empty) { display: none; }
+.twk-decide-card .approval-actions { display: block; }
+
+/* 답을 보내지 못한 까닭은 버튼 바로 위에서 말한다. */
+.twk-decide-card .group-card-foot:has(> .group-card-send:not(.is-quiet)) > .group-card-error {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  width: max-content;
+  max-width: 340px;
+  text-align: right;
+}
+.twk-decide-card :is(.approval-error, .group-card-error) { color: var(--twk-err); font-size: var(--t-sm); font-weight: var(--weight-bold); }
+
+/* ── 기준, 후속, 멈춘 토론 ── */
+.twk-decide-card .commodore-person-inbox-proposal { display: block; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--twk-wash); }
+.twk-decide-card .commodore-person-inbox-proposal + .commodore-person-inbox-proposal { margin-top: 6px; }
+.twk-decide-card .commodore-person-inbox-proposal > p { font-size: var(--t-md); }
+.twk-decide-card .commodore-person-inbox-proposal > .commodore-person-inbox-kindline { color: var(--twk-ink2); font-size: var(--t-sm); }
+.twk-decide-card .commodore-person-inbox-acts { gap: 4px; margin-top: 6px; }
+.twk-decide-card .commodore-person-inbox-acts > .group-card-send { height: 28px; padding: 0 10px; background: var(--twk-wash); font-size: var(--t-sm); }
+.twk-decide-card .taskforce-paused { display: block; margin: 0; padding: 0; border: 0; background: none; color: var(--twk-ink); }
+.twk-decide-card .objectives-packet-subblock { padding: 0; border: 0; background: none; }
+.twk-decide-card .objectives-packet-subblock > * { font-size: var(--t-md); }
+
+/* 낮은 창에서는 보기와 설명을 한 줄에 놓아 질문과 버튼이 함께 보이게 한다. */
+@container world-stage (max-height: 620px) {
+  .twk-decide-card .group-card-title { margin-bottom: 4px; }
+  .twk-decide-card .group-card-question + .group-card-question { margin-top: 8px; }
+  .twk-decide-card .group-card-choice { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; padding-block: 5px; }
+  .twk-decide-card .group-card-choice-pick:not(:only-child) { flex: none; max-width: 60%; }
+  .twk-decide-card .group-card-choice-sub { min-width: 0; padding-left: 0; }
+  .twk-decide-card .group-card-own { height: 32px; margin-top: 0; }
+  .twk-decide-foot { min-height: 56px; padding-block: 8px; }
+  .twk-decide .twk-decide-card :is(.approval-action-btns, .group-card-own-row > .group-card-send, .group-card-foot:has(> .group-card-send:not(.is-quiet)), .taskforce-paused > span:last-child) { bottom: 8px; }
+}
+
+/* ── 원탁의 회의 목록 ── */
+.twk-rounds-body { flex: 1; padding: 0 8px 4px; }
+.twk-rounds-faces { display: flex; flex: none; align-items: center; }
+.twk-rounds-faces > * + * { margin-left: -10px; }
+.twk-rounds-faces > b { margin-left: 2px; }
+.twk-rounds-empty { padding: 12px 8px 8px; }
+
+@media (forced-colors: active) {
+  .twk-decide-card .group-card-choice.is-on,
+  .twk-decide-turn.is-on { outline: 2px solid Highlight; }
+}

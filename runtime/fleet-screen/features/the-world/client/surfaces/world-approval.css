@@ -1,110 +1,9 @@
 /*
- * 「더 월드 (The World)」 인월드 권한 승인 카드 · 드로어 전용 스타일시트.
+ * 「더 월드 (The World)」 퀘스트 목록과 아침 점호가 쓰는 짧은 승인 줄의 스타일시트.
  *
  * `.the-world-root[data-sky-phase]`가 제공하는 `--world-hud-*` 글래스 토큰만 시맨틱 fallback과 함께 소비해
  * 낮·노을·밤 전 시간대에서 대비와 가독성을 유지하고, `the-world.css` 기존 규칙은 건드리지 않는다.
  */
-
-.the-world-root {
-  --world-approval-width: 356px;
-}
-
-.the-world-approval-card {
-  position: absolute;
-  right: var(--space-3);
-  bottom: 184px;
-  /* 우상단 사령관 말풍선·상태 배지, 중앙 하단 앰비언트 채팅 피드, 우하단 원형 미니맵과 겹치지 않게 미니맵 위 우측 여백에 배치 */
-  z-index: 8;
-  width: min(var(--world-approval-width), calc(100% - 24px));
-  max-height: min(360px, calc(100% - 244px));
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--world-radius-sheet, var(--radius-lg));
-  border: 1px solid var(--world-read-border, var(--surface-rim));
-  box-shadow:
-    inset 0 1px 0 var(--world-read-highlight, var(--hairline)),
-    var(--world-read-shadow, var(--shadow-soft));
-  background: var(--world-read-glass, var(--surface-glass));
-  color: var(--world-hud-ink, var(--text-primary));
-  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
-  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
-  overflow: hidden;
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-}
-
-.the-world-approval-card-chrome {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-  min-width: 0;
-}
-
-.the-world-approval-chrome-title {
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  color: var(--world-hud-ink-muted, var(--text-secondary));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.the-world-approval-card-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.the-world-approval-card.is-shared-card .approval-card {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  gap: 8px;
-}
-
-.the-world-approval-card .approval-action-btns {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.the-world-approval-card .approval-diff {
-  max-height: 112px;
-  overflow-y: auto;
-}
-
-@container world-stage (max-height: 620px) {
-  .the-world-approval-card {
-    bottom: 162px;
-    max-height: calc(100% - 256px);
-    padding: var(--space-2) var(--space-3);
-    gap: var(--space-1);
-  }
-
-  .the-world-approval-card.is-shared-card .approval-card {
-    gap: 6px;
-  }
-
-  .the-world-approval-card .approval-diff,
-  .the-world-approval-card .the-world-approval-diff-wrap {
-    max-height: 84px;
-  }
-}
-
-.the-world-root.is-chat-active .the-world-approval-card {
-  top: calc(var(--space-3) + 50px);
-  right: var(--space-3);
-  bottom: auto;
-  left: auto;
-  max-height: min(360px, calc(100% - 76px));
-}
-
-/* 가운데 창에서는 좌우 여백과 카드 앞 간격을 남긴다. 전술 지도의 폭 제한이 더 좁다. */
 
 .the-world-approval-card-header {
   display: flex;
@@ -139,18 +38,6 @@
   color: var(--warn-ink);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
-  white-space: nowrap;
-}
-
-.the-world-approval-counter {
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--world-hud-border, var(--surface-rim));
-  background: var(--world-hud-glass-hover, var(--surface-glass));
-  color: var(--world-hud-ink-strong, var(--text-primary));
-  font-family: var(--font-code);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
@@ -316,14 +203,7 @@
   background: var(--world-read-card, var(--surface-glass));
 }
 
-.the-world-standup-dock .the-world-approval-diff-wrap {
-  max-height: none;
-  overflow-y: visible;
-}
-
-.the-world-approval-card .approval-diff,
-.the-world-approval-diff-wrap .approval-diff,
-.the-world-standup-dock .approval-diff {
+.the-world-approval-diff-wrap .approval-diff {
   border-radius: inherit;
   box-shadow: none;
   font-size: var(--t-xs);
@@ -331,39 +211,27 @@
   color: var(--world-hud-ink, var(--text-primary));
 }
 
-.the-world-approval-card .approval-diff-line,
-.the-world-approval-diff-wrap .approval-diff-line,
-.the-world-standup-dock .approval-diff-line {
+.the-world-approval-diff-wrap .approval-diff-line {
   display: grid;
   grid-template-columns: 48px 1fr;
   gap: 8px;
   padding: 8px 10px;
 }
 
-.the-world-approval-card .approval-diff-line:not(.is-after),
 .the-world-approval-diff-wrap .approval-diff-line:not(.is-after),
-.the-world-standup-dock .approval-diff-line:not(.is-after),
-.the-world-approval-card .approval-diff-line.is-before,
-.the-world-approval-diff-wrap .approval-diff-line.is-before,
-.the-world-standup-dock .approval-diff-line.is-before {
+.the-world-approval-diff-wrap .approval-diff-line.is-before {
   background: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 6%, transparent);
 }
 
-.the-world-approval-card .approval-diff-line.is-after,
-.the-world-approval-diff-wrap .approval-diff-line.is-after,
-.the-world-standup-dock .approval-diff-line.is-after {
+.the-world-approval-diff-wrap .approval-diff-line.is-after {
   background: color-mix(in oklab, var(--world-ink-moss, var(--positive)) 7%, transparent);
 }
 
-.the-world-approval-card .approval-diff-line + .approval-diff-line,
-.the-world-approval-diff-wrap .approval-diff-line + .approval-diff-line,
-.the-world-standup-dock .approval-diff-line + .approval-diff-line {
+.the-world-approval-diff-wrap .approval-diff-line + .approval-diff-line {
   border-top: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
 }
 
-.the-world-approval-card .approval-diff-tag,
-.the-world-approval-diff-wrap .approval-diff-tag,
-.the-world-standup-dock .approval-diff-tag {
+.the-world-approval-diff-wrap .approval-diff-tag {
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   color: var(--world-hud-ink-muted, var(--text-secondary));
@@ -371,46 +239,32 @@
   white-space: nowrap;
 }
 
-.the-world-approval-card .approval-diff-line:not(.is-after) .approval-diff-tag,
 .the-world-approval-diff-wrap .approval-diff-line:not(.is-after) .approval-diff-tag,
-.the-world-standup-dock .approval-diff-line:not(.is-after) .approval-diff-tag,
-.the-world-approval-card .approval-diff-line.is-before .approval-diff-tag,
-.the-world-approval-diff-wrap .approval-diff-line.is-before .approval-diff-tag,
-.the-world-standup-dock .approval-diff-line.is-before .approval-diff-tag {
+.the-world-approval-diff-wrap .approval-diff-line.is-before .approval-diff-tag {
   color: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 72%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
-.the-world-approval-card .approval-diff-line.is-after .approval-diff-tag,
-.the-world-approval-diff-wrap .approval-diff-line.is-after .approval-diff-tag,
-.the-world-standup-dock .approval-diff-line.is-after .approval-diff-tag {
+.the-world-approval-diff-wrap .approval-diff-line.is-after .approval-diff-tag {
   color: color-mix(in oklab, var(--world-ink-moss, var(--positive)) 68%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
-.the-world-approval-card .approval-diff-body,
-.the-world-approval-diff-wrap .approval-diff-body,
-.the-world-standup-dock .approval-diff-body {
+.the-world-approval-diff-wrap .approval-diff-body {
   color: var(--world-hud-ink, var(--text-primary));
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
 
-.the-world-approval-card .approval-diff-line.is-after .approval-diff-body,
-.the-world-approval-diff-wrap .approval-diff-line.is-after .approval-diff-body,
-.the-world-standup-dock .approval-diff-line.is-after .approval-diff-body {
+.the-world-approval-diff-wrap .approval-diff-line.is-after .approval-diff-body {
   color: var(--world-hud-ink-strong, var(--text-primary));
 }
 
-.the-world-approval-card .approval-none,
-.the-world-approval-diff-wrap .approval-none,
-.the-world-standup-dock .approval-none {
+.the-world-approval-diff-wrap .approval-none {
   color: var(--world-hud-ink-muted, var(--text-secondary));
   font-style: italic;
 }
 
 /* 삭제된 문구는 배경 없이 취소선으로 구분한다. */
-.the-world-approval-card .approval-diff del,
-.the-world-approval-diff-wrap .approval-diff del,
-.the-world-standup-dock .approval-diff del {
+.the-world-approval-diff-wrap .approval-diff del {
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -421,8 +275,7 @@
 }
 
 /* 점호의 삽입 문구는 공용 .approval-diff ins의 강조 배경을 그대로 쓴다. */
-.the-world-approval-card .approval-diff ins,
-.the-world-approval-diff-wrap:not(.the-world-standup-approval-item *) .approval-diff ins {
+.the-world-approval-diff-wrap .approval-diff ins {
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -436,9 +289,7 @@
 }
 
 /* LifeRing 2D 위젯 스카이 페이즈 가독성 보강 */
-.the-world-approval-card .approval-life,
-.the-world-approval-diff-wrap .approval-life,
-.the-world-standup-dock .approval-life {
+.the-world-approval-diff-wrap .approval-life {
   --p: 1;
   position: relative;
   width: 15px;
@@ -447,32 +298,24 @@
   display: inline-block;
 }
 
-.the-world-approval-card .approval-life svg,
-.the-world-approval-diff-wrap .approval-life svg,
-.the-world-standup-dock .approval-life svg {
+.the-world-approval-diff-wrap .approval-life svg {
   width: 15px;
   height: 15px;
   transform: rotate(-90deg);
   display: block;
 }
 
-.the-world-approval-card .approval-life .track,
-.the-world-approval-diff-wrap .approval-life .track,
-.the-world-standup-dock .approval-life .track {
+.the-world-approval-diff-wrap .approval-life .track {
   stroke: var(--world-hud-border, var(--surface-rim));
 }
 
-.the-world-approval-card .approval-life .arc,
-.the-world-approval-diff-wrap .approval-life .arc,
-.the-world-standup-dock .approval-life .arc {
+.the-world-approval-diff-wrap .approval-life .arc {
   stroke: var(--world-hud-attention-ink, var(--mongle-amber));
   stroke-dasharray: 37.7;
   stroke-dashoffset: calc(37.7 * (1 - var(--p)));
 }
 
-.the-world-approval-card .approval-life.is-low .arc,
-.the-world-approval-diff-wrap .approval-life.is-low .arc,
-.the-world-standup-dock .approval-life.is-low .arc {
+.the-world-approval-diff-wrap .approval-life.is-low .arc {
   stroke: var(--coral);
 }
 
@@ -570,172 +413,4 @@
   color: var(--world-hud-ink-strong, var(--text-primary));
   font-size: var(--t-2xs);
   line-height: 1.4;
-}
-
-.the-world-approval-nav {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.the-world-approval-nav-btn,
-.the-world-approval-collapse-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--world-hud-border, var(--surface-rim));
-  background: transparent;
-  color: var(--world-hud-ink, var(--text-primary));
-  font-size: var(--t-sm);
-  line-height: 1;
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-approval-nav-btn:hover,
-.the-world-approval-collapse-btn:hover {
-  background: var(--world-hud-glass-hover, var(--surface-glass));
-  color: var(--world-hud-ink-strong, var(--text-primary));
-}
-
-.the-world-approval-nav-btn:focus-visible,
-.the-world-approval-collapse-btn:focus-visible {
-  outline: none;
-  border-color: var(--world-hud-attention-ink, var(--mongle-amber));
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
-}
-
-/* ── 제독 퀘스트 게시판 「긴급 처리」 유형·사령관 필터 & 인라인 승인 카드 ── */
-
-.the-world-root .the-world-qb-section.is-approvals .the-world-qb-section-title .the-world-icon {
-  color: var(--warn-ink);
-}
-
-.the-world-standup-approval-item {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 11px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-border-subtle, var(--hairline));
-  background: var(--world-read-card, var(--surface-glass));
-  box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--hairline));
-  color: var(--world-hud-ink, var(--text-primary));
-}
-
-.the-world-standup-approval-item {
-  border-radius: var(--radius-lg);
-}
-
-.the-world-standup-approval-item .the-world-approval-btn {
-  min-height: 30px;
-  padding-inline: 13px; /* 공용 버튼의 좌우 14px에 점호 테두리 1px을 포함한다. */
-  font-size: var(--t-sm);
-}
-
-.the-world-standup-approvals-slot {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  flex-shrink: 0;
-}
-
-.the-world-standup-unassigned-heading {
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  color: var(--world-hud-ink-muted, var(--text-secondary));
-  padding: 0 2px;
-}
-
-/* 사령관 드로어 헤더 '• 승인 대기' 클릭 결재 배지 & 인라인 승인 패널 (더 월드 전용) */
-.the-world-root .the-world-rpg-status.is-approval.is-actionable {
-  appearance: none;
-  font-family: inherit;
-  cursor: pointer;
-  transition: box-shadow var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-root .the-world-rpg-status.is-approval.is-actionable:hover {
-  box-shadow: inset 0 0 0 100vmax var(--wash-hover);
-}
-
-.the-world-root .the-world-rpg-status.is-approval.is-actionable.is-open {
-  box-shadow: inset 0 0 0 100vmax var(--focus-wash);
-}
-
-.the-world-root .the-world-rpg-status.is-approval.is-actionable:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.the-world-root .the-world-rpg-status-caret {
-  font-size: var(--t-2xs);
-  line-height: 1;
-  opacity: 0.78;
-  transition: transform var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-root .the-world-rpg-status.is-open .the-world-rpg-status-caret {
-  transform: rotate(180deg);
-}
-
-/* 퀘스트 게시판·점호·플로팅 승인 카드 내 공용 ApprovalCard 글래스 정렬 (approval-surface 카드 문법·토큰 일치) */
-.the-world-root .the-world-standup-dock .approval-card {
-  background: oklch(100% 0 none / 7%);
-  box-shadow: inset 0 1px 0 oklch(100% 0 none / 12%), inset 0 0 0 0.5px var(--hairline);
-  color: var(--text-primary);
-}
-
-.the-world-root .the-world-standup-dock .approval-card .approval-diff,
-.the-world-root .the-world-approval-card .approval-card .approval-diff {
-  background: oklch(100% 0 none / 5%);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-standup-dock .approval-card,
-.the-world-root[data-sky-phase="day"] .the-world-approval-card .approval-card {
-  color-scheme: light;
-  --text-primary: oklch(21% 0.018 250);
-  --text-secondary: oklch(39% 0.016 250);
-  --text-tertiary: oklch(46% 0.015 250);
-  --canvas-abyss: oklch(98.5% 0.003 240);
-  --surface-panel-raised: oklch(100% 0 none / 92%);
-  --surface-rim: oklch(76% 0.012 245 / 30%);
-  --hairline: oklch(78% 0.010 245 / 28%);
-  --hairline-strong: oklch(68% 0.014 245 / 40%);
-  --control-wash: oklch(97.4% 0.005 240 / 80%);
-  --control-wash-hover: oklch(95.2% 0.007 240 / 88%);
-  color: var(--text-primary);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-standup-dock .approval-card {
-  background: oklch(100% 0 none / 82%);
-  box-shadow: inset 0 1px 0 oklch(100% 0 none / 94%), inset 0 0 0 0.5px var(--hairline);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-standup-dock .approval-card .approval-diff,
-.the-world-root[data-sky-phase="day"] .the-world-approval-card .approval-card .approval-diff {
-  background: oklch(100% 0 none / 88%);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-standup-dock .approval-card .approval-glyph,
-.the-world-root[data-sky-phase="day"] .the-world-approval-card .approval-card .approval-glyph {
-  background: oklch(100% 0 none / 88%);
-}
-
-.the-world-root[data-sky-phase="sunset"] .the-world-standup-dock .approval-card,
-.the-world-root[data-sky-phase="sunset"] .the-world-approval-card .approval-card {
-  --text-primary: oklch(97% 0.012 76);
-  --text-secondary: oklch(88% 0.016 70);
-  --text-tertiary: oklch(82% 0.016 68);
-  --canvas-abyss: oklch(18% 0.024 32);
-  --surface-panel-raised: oklch(26% 0.026 38 / 58%);
-  color: var(--text-primary);
-}
-
-.the-world-root[data-sky-phase="sunset"] .the-world-approval-card {
-  background: oklch(18% 0.024 34 / 84%);
 }

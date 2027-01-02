@@ -15,10 +15,10 @@ import { useWorldDirectAsks, WorldConversationFrame, WorldConversationMain } fro
 import type { ObjectiveRecord } from "./types.js";
 
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
+import { AdmiralAskForm, admiralAskDraft, collectAdmiralAskItems } from "../../../../features/admiral/client/admiral-decision-dock.js";
 import {
   ADMIRAL_SURFACE_ID,
   acknowledgeAdmiral,
-  answerAdmiralAsk,
   focusAdmiralAsk,
   loadAdmiralState,
   openAdmiralConversation,
@@ -51,6 +51,7 @@ import {
 } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
 import {
+  askObjectiveTitle,
   commodoreLanguage,
   consolidateCommodoreMemory,
   loadCommodore,
@@ -92,6 +93,8 @@ import { fillGroupComposerDraft, GroupComposer } from "../../../../features/exec
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { ApprovalBrowserHandoffCard, ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
+import { ApprovalDecisionCard } from "../../../../features/execution/client/approval/decision-card.js";
+import { usePersonDecisions } from "../../../../features/execution/client/approval/decisions.js";
 import { ApprovalCard } from "../../../../features/execution/client/approval/panel.js";
 import {
   answerApproval,
@@ -99,9 +102,7 @@ import {
   approvalOpen,
   approvalTick,
   closeApprovalList,
-  openApprovalList,
   subscribeApprovals,
-  toggleApprovalList,
 } from "../../../../features/execution/client/approval/store.js";
 import { getServerConsoleState, subscribeServerConsoleState } from "./store.js";
 import type { ConversationSpeaker } from "../../../../features/execution/shared/conversation/types.js";
@@ -124,6 +125,7 @@ import {
   objectivesApi,
   post,
   readAllObjectives,
+  readBoard,
   subscribeFinishedObjectivesStore,
   subscribeObjectiveOrFinished,
 } from "../../../../features/objectives/client/objectives-state.js";
@@ -149,6 +151,7 @@ import {
   WorldAdmiralDelegatedAskSummary,
   WorldAdmiralDelegationBeamSignal,
   WorldAdmiralLiveState,
+  WorldPersonDecision,
   WorldApprovalDecision,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
@@ -944,24 +947,88 @@ export function openCreateCommodore(): void {
   requestCommodoreCreate();
 }
 
+/** 월드의 「결정」 서랍. 콘솔 목록과 같은 자료를 보이지만 여는 창은 따로다. */
+let worldDecisionsOpen = false;
+const worldDecisionsListeners = new Set<() => void>();
+function setWorldDecisionsOpen(next: boolean): void {
+  if (worldDecisionsOpen === next) return;
+  worldDecisionsOpen = next;
+  for (const listener of [...worldDecisionsListeners]) listener();
+}
+
 export function openApprovals(): void {
-  openApprovalList();
+  setWorldDecisionsOpen(true);
 }
 
 export function closeApprovals(): void {
-  closeApprovalList();
+  setWorldDecisionsOpen(false);
 }
 
 export function toggleApprovals(): void {
-  toggleApprovalList();
+  setWorldDecisionsOpen(!worldDecisionsOpen);
 }
 
 export function isApprovalsOpen(): boolean {
-  return approvalOpen();
+  return worldDecisionsOpen;
 }
 
 export function subscribeApprovalsOpen(listener: () => void): () => void {
-  return subscribeApprovals(listener);
+  worldDecisionsListeners.add(listener);
+  return () => { worldDecisionsListeners.delete(listener); };
+}
+
+/** 월드가 앞에 있는 동안 왼쪽 목록의 「결정」은 콘솔의 창 대신 월드의 서랍을 여닫는다. */
+export function hostApprovalsInWorld(): () => void {
+  const take = (): void => {
+    if (!approvalOpen()) return;
+    closeApprovalList();
+    toggleApprovals();
+  };
+  take();
+  const off = subscribeApprovals(take);
+  return () => {
+    off();
+    setWorldDecisionsOpen(false);
+  };
+}
+
+/** 질문, 기준, 검토, 후속, 멈춘 토론. 승인과 브라우저 인계는 `useWorldQuestBoard`의 `pendingApprovals`가 들고 있다. */
+export function usePersonDecisionsInWorld(): readonly WorldPersonDecision[] {
+  const decisions = usePersonDecisions();
+  return useMemo(() => decisions.items.map((item): WorldPersonDecision => {
+    if (item.kind === "taskforce") return { key: item.key, kind: item.kind, at: item.at, commodoreId: null, taskforceId: item.room.id, objectiveId: null, name: item.room.name, about: null };
+    const objectiveId = item.kind === "ask" ? item.ask.objectiveId : item.objective.id;
+    const about = item.kind !== "ask"
+      ? item.objective.title
+      : objectiveId
+        ? askObjectiveTitle(readBoard(item.commodoreId, item.server), readCommodore(item.commodoreId, item.server).view?.asks.objectives, objectiveId)
+        : null;
+    return { key: item.key, kind: item.kind, at: item.at, commodoreId: item.commodoreId, taskforceId: null, objectiveId, name: null, about };
+  }), [decisions]);
+}
+
+function WorldPersonDecisionCard({ decisionKey }: { readonly decisionKey: string }) {
+  const decision = usePersonDecisions().items.find((item) => item.key === decisionKey);
+  return decision ? <ApprovalDecisionCard decision={decision} open onToggle={() => undefined} /> : null;
+}
+
+/** 제독이 맡긴 일의 질문. 지휘실의 입력창과 같은 답하기 칸과 쓰던 답을 나눈다. */
+function WorldAdmiralAskCard({ askKey }: { readonly askKey: string }) {
+  const { state } = useAdmiralSnapshot();
+  const item = useMemo(() => collectAdmiralAskItems(state?.delegations ?? []).find((row) => row.key === askKey), [askKey, state?.delegations]);
+  if (!item) return null;
+  return (
+    <div className="commodore-decision-inline" data-commodore-ask-id={askKey}>
+      <AdmiralAskForm item={item} draft={admiralAskDraft(askKey)} language={activeLocale()} onEnded={() => undefined} onAnswered={() => undefined} />
+    </div>
+  );
+}
+
+/** 「결정」 한 건의 답하는 칸. 콘솔의 「결정」과 제독 지휘실이 쓰는 부품 그대로다. */
+export function renderDecisionInWorld(source: "person" | "admiral", key: string): ReactNode {
+  return source === "admiral"
+    ? <WorldAdmiralAskCard key={key} askKey={key} />
+    : <WorldPersonDecisionCard key={key} decisionKey={key} />;
 }
 
 export function getSessionWorkStep(sessionId: string): {
@@ -1470,42 +1537,6 @@ export async function sendMessageToAdmiralInWorld(text: string): Promise<{ reado
   } catch (err) {
     const rawError = err instanceof Error ? err.message : String(err);
     return { ok: false, error: formatWorldErrorReason(rawError) ?? rawError };
-  }
-}
-
-export async function answerAdmiralDelegatedAskInWorld(
-  delegationId: string,
-  askId: string,
-  answer: {
-    readonly selected?: readonly string[] | undefined;
-    readonly text?: string | undefined;
-    readonly custom?: string | undefined;
-  },
-): Promise<{ readonly ok: boolean; readonly error?: string | undefined }> {
-  try {
-    const delegations = readAdmiralSnapshot().state?.delegations ?? [];
-    const delegation = delegations.find((item) => item.id === delegationId);
-    const ask = delegation?.openAsks?.find((item) => item.id === askId);
-    const firstQuestion = ask?.questions[0];
-    const questionId = firstQuestion?.id ?? "q1";
-    const selectedOptionIds: string[] = [];
-    for (const token of answer.selected ?? []) {
-      const matched = firstQuestion?.options.find((opt) => opt.id === token || opt.label === token);
-      selectedOptionIds.push(matched ? matched.id : token);
-    }
-    const text = (answer.custom ?? answer.text ?? "").trim();
-    await answerAdmiralAsk({
-      delegationId,
-      askId,
-      answers: [{
-        questionId,
-        selectedOptionIds,
-        text,
-      }],
-    });
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
 

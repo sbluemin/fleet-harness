@@ -121,7 +121,6 @@ export interface WorldHudProps {
     readonly total?: number | undefined;
   }) => ReactNode) | undefined;
   readonly approvalsOpen?: boolean | undefined;
-  readonly approvalCardCollapsed?: boolean | undefined;
   readonly onOpenApprovals?: (() => void) | undefined;
   readonly anyModalOpen?: boolean | undefined;
   readonly onStatusBanner: (msg: string) => void;
@@ -175,7 +174,6 @@ export const WorldHud = memo(function WorldHud({
   soonestApprovalExpiresAt,
   renderApprovalLifeRing,
   approvalsOpen = false,
-  approvalCardCollapsed = false,
   onOpenApprovals,
   anyModalOpen: anyModalOpenProp,
   onStatusBanner,
@@ -460,7 +458,6 @@ export const WorldHud = memo(function WorldHud({
               icon="bell"
               className={`twk-hud-decide${approvalIsLow ? " is-low" : ""}`}
               data-hud-entry="approvals"
-              data-approval-collapsed={approvalCardCollapsed ? "true" : "false"}
               data-approval-low={approvalIsLow ? "true" : "false"}
               aria-label={decisionLabel}
               aria-expanded={approvalsOpen}

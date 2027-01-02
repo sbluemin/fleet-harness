@@ -733,7 +733,7 @@ export const WorldLabelsOverlay = memo(
           mo.observe(stageRoot, {
             childList: !dock,
             attributes: true,
-            attributeFilter: ["data-approval-card-open", "data-tactical-map-open"],
+            attributeFilter: ["data-tactical-map-open"],
           });
         }
       }
@@ -760,7 +760,7 @@ export const WorldLabelsOverlay = memo(
       const measureDock = () => {
         const rootEl = labelsRootRef.current;
         if (!rootEl) return;
-        const dockEl = rootEl.closest(".the-world-root")?.querySelector<HTMLElement>(".the-world-standup-dock");
+        const dockEl = rootEl.closest(".the-world-root")?.querySelector<HTMLElement>(".twk-stand");
         if (!dockEl) {
           standupDockClearanceRef.current = STANDUP_DOCK_CLEARANCE_H_PX;
           return;

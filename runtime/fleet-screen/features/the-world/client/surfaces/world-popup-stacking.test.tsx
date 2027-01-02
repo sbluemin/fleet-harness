@@ -14,7 +14,6 @@ import {
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
 import type {
   TheWorldClientDeps,
-  WorldSurfaceCommodoreInboxRequest,
   WorldSurfaceObjectiveDetailRequest,
   WorldConversationFrameProps,
 } from "../deps.js";
@@ -60,7 +59,7 @@ import { PortalDockEntry } from "./portal-dock-entry.js";
 import { useWorldShortcuts } from "./use-world-shortcuts.js";
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
 import { WorldControlsGuide } from "./world-controls-guide.js";
-import { WorldDistrictInspector } from "./world-district-inspector.js";
+import { WorldDistrictInspector, type WorldDistrictOrderInput } from "./world-district-inspector.js";
 import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
 import { WorldEmoteWheel } from "./world-emote-wheel.js";
 import { WorldHud } from "./world-hud.js";
@@ -73,7 +72,7 @@ import { WorldWarPage } from "./fleet/war-page.js";
 import { KitWindow } from "./kit/world-kit.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
 import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
-import { WorldRoundtablePopover } from "./world-roundtable-popover.js";
+import { WorldRoundtableList } from "./decide/roundtable-list.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
 import { WorldPondCard } from "./moves/fishing.js";
 
@@ -562,7 +561,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
               locale="en"
               onClose={onInspectorClose}
               onRefreshMetrics={vi.fn()}
-              onMentionCommodore={vi.fn()}
               onTeleportToDistrict={vi.fn()}
               onOpenDialogue={vi.fn()}
               onFocusCommodore={vi.fn()}
@@ -574,7 +572,8 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
       expect(onInspectorClose).toHaveBeenCalledTimes(0);
 
-      const noteInput = mountNode!.querySelector<HTMLInputElement>(".the-world-district-note-input")!;
+      act(() => { mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-district-more"]')!.click(); });
+      const noteInput = mountNode!.querySelector<HTMLTextAreaElement>('[data-testid="world-district-note"]')!;
       act(() => { noteInput.focus(); });
       pressKey(noteInput, "Escape");
       expect(document.activeElement).not.toBe(noteInput);
@@ -1616,11 +1615,10 @@ describe("World drawer composer auto-focus contract", () => {
     expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
     expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
 
-    // U2: roundtable popover renders paused badge consistently and suppresses deliberating badge when chainPaused.
+    // U2: the roundtable list says a room is paused and never that it is talking at the same time.
     act(() => {
       root!.render(wrap(
-        <WorldRoundtablePopover
-          open
+        <WorldRoundtableList
           taskforces={[
             {
               id: "tf-paused",
@@ -1633,7 +1631,6 @@ describe("World drawer composer auto-focus contract", () => {
             },
           ]}
           actors={actors}
-          activeTaskforceId={null}
           locale="ko"
           onOpenTaskforce={() => undefined}
           onOpenWarRoom={() => undefined}
@@ -1642,8 +1639,8 @@ describe("World drawer composer auto-focus contract", () => {
       ));
     });
     const popoverPaused = mountNode!.querySelector('[data-testid="world-roundtable-paused-badge"]');
-    expect(popoverPaused?.textContent?.trim()).toBe("토론 일시정지");
-    expect(mountNode!.querySelector(".the-world-roundtable-badge.is-judging")).toBeNull();
+    expect(popoverPaused?.textContent?.trim()).toBe("멈춤");
+    expect(mountNode!.textContent).not.toContain("이야기하는 중");
   });
 
   it("routes Quest Board, Trophy Hall, and completed Mailbox detail actions to Console sections while keeping dialogue actions intact", () => {
@@ -2009,10 +2006,9 @@ describe("World drawer composer auto-focus contract", () => {
     expect(dialogueCalls).toContain("mb:commodore:cmd-1");
   });
 
-  it("enforces U3 district inbox routing, ask filter/focus parity, and B6 paused/offline routine run-now guards", async () => {
+  it("enforces district routing to the chosen owner, ask filter/focus parity, and B6 paused/offline routine run-now guards", async () => {
     const { wrap } = setupHost(true);
     const mount = mountNode!;
-    const inboxCalls: WorldSurfaceCommodoreInboxRequest[] = [];
     const dialogueCalls: Array<{ actorId: string; askId?: string | null }> = [];
     const renderedAskCalls: Array<{ commodoreId: string; askId?: string }> = [];
     const sentMessages: Array<{ commodoreId: string; text: string }> = [];
@@ -2048,86 +2044,55 @@ describe("World drawer composer auto-focus contract", () => {
       ],
     };
 
-    const closeInspector = vi.fn();
-
-    // 1. Single-owner district opens Console routines/settings directly with openerKey
-    act(() => {
+    // 1. 혼자 맡은 구역은 담당 사령관의 대화로, 함께 맡은 구역의 지시는 고른 사람에게만 간다. 깃발은 그 구역에 꽂는다.
+    const orders: WorldDistrictOrderInput[] = [];
+    const openDialogue = vi.fn();
+    const openInbox = vi.fn();
+    const inspect = (district: WorldDistrictSpec, shared: WorldUniqueTheaterEntry | null) => act(() => {
       root!.render(
         wrap(
           <WorldDistrictInspector
-            district={singleDistrict}
+            district={district}
             village={villageA}
             commodoreActor={actorA}
             actors={[actorA, actorB]}
             linkedObjectives={[]}
+            sharedTheater={shared}
             locale="en"
-            onClose={closeInspector}
+            onClose={() => {}}
             onRefreshMetrics={() => {}}
-            onMentionCommodore={() => {}}
             onTeleportToDistrict={() => {}}
-            onOpenDialogue={() => {}}
+            onOpenDialogue={openDialogue}
             onFocusCommodore={() => {}}
-            onOpenOwnerInbox={(req) => inboxCalls.push(req)}
             onOpenObjective={() => {}}
+            onOpenOwnerInbox={openInbox}
+            onOrderObjective={async (input) => { orders.push(input); return { ok: true }; }}
           />,
         ),
       );
     });
-    act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-routines"]')!.click();
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-settings"]')!.click();
-    });
-    expect(inboxCalls).toEqual([
-      expect.objectContaining({ commodoreId: "cmd-a", pageId: "routines", openerKey: "district:dist-single:inbox:routines" }),
-      expect.objectContaining({ commodoreId: "cmd-a", pageId: "settings", openerKey: "district:dist-single:inbox:settings" }),
-    ]);
+    inspect(singleDistrict, null);
+    act(() => { mount.querySelector<HTMLButtonElement>('[aria-label="Talk to Tori"]')!.click(); });
+    expect(openDialogue).toHaveBeenCalledWith("commodore:cmd-a");
+    act(() => { mount.querySelector<HTMLButtonElement>('[data-testid="world-district-more"]')!.click(); });
+    act(() => { mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-settings"]')!.click(); });
+    expect(openInbox).toHaveBeenCalledWith(expect.objectContaining({ commodoreId: "cmd-a", pageId: "settings", openerKey: "district:dist-single:inbox:settings" }));
 
-    // 2. Shared district requires explicit owner confirmation; Escape cancels picker without closing inspector
+    inspect(sharedDistrictA, sharedTheater);
+    act(() => { mount.querySelector<HTMLButtonElement>('[data-testid="world-district-order-open"]')!.click(); });
+    act(() => { [...mount.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((radio) => radio.textContent?.includes("Bori"))!.click(); });
+    act(() => { [...mount.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')].find((check) => check.textContent === "Plant a flag")!.click(); });
+    const orderField = mount.querySelector<HTMLTextAreaElement>('[data-testid="world-district-order-text"]')!;
     act(() => {
-      root!.render(
-        wrap(
-          <WorldDistrictInspector
-            district={sharedDistrictA}
-            village={villageA}
-            commodoreActor={actorA}
-            actors={[actorA, actorB]}
-            linkedObjectives={[]}
-            sharedTheater={sharedTheater}
-            locale="en"
-            onClose={closeInspector}
-            onRefreshMetrics={() => {}}
-            onMentionCommodore={() => {}}
-            onTeleportToDistrict={() => {}}
-            onOpenDialogue={() => {}}
-            onFocusCommodore={() => {}}
-            onOpenOwnerInbox={(req) => inboxCalls.push(req)}
-            onOpenObjective={() => {}}
-          />,
-        ),
-      );
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(orderField, "Fix the kit\nKeep the colors");
+      orderField.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-routines"]')!.click();
-    });
-    expect(inboxCalls).toHaveLength(2);
-    expect(mount.querySelector('[data-testid="world-district-inbox-owner-picker"]')).not.toBeNull();
-    pressKey(document, "Escape");
-    expect(mount.querySelector('[data-testid="world-district-inbox-owner-picker"]')).toBeNull();
-    expect(closeInspector).not.toHaveBeenCalled();
+    await act(async () => { mount.querySelector<HTMLButtonElement>('[data-testid="world-district-order-submit"]')!.click(); });
+    expect(orders).toEqual([expect.objectContaining({
+      commodoreId: "cmd-b", theaterId: "th-shared", title: "Fix the kit", brief: "Keep the colors", autoStart: true, flagDistrictId: "dist-shared-a",
+    })]);
 
-    act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-open-settings"]')!.click();
-    });
-    act(() => {
-      mount.querySelector<HTMLButtonElement>('[data-testid="world-district-inbox-owner-cmd-b"]')!.click();
-    });
-    expect(inboxCalls.at(-1)).toMatchObject({
-      commodoreId: "cmd-b",
-      pageId: "settings",
-      openerKey: "district:dist-shared-a:inbox:settings",
-    });
-
-    // 3. Quest Board urgent tab ask filter renders only matching askId and per-ask dialogue forwards askId
+    // 2. Quest Board urgent tab ask filter renders only matching askId and per-ask dialogue forwards askId
     const deps: TheWorldClientDeps = {
       ...createStubDeps(),
       useCommodoreOnline: () => online,
