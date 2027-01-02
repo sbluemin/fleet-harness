@@ -15,6 +15,7 @@ import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "
 import type {
   TheWorldClientDeps,
   WorldSurfaceObjectiveDetailRequest,
+  WorldConversationFrameProps,
 } from "../deps.js";
 import type { WorldUniqueTheaterEntry } from "../../shared/world-theater-aggregation.js";
 import type {
@@ -71,7 +72,7 @@ import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
 import { WorldRoundtableList } from "./decide/roundtable-list.js";
 import { WorldRoutineHubContent } from "./world-routine-board.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
-import { WorldPondCard } from "./world-stage.js";
+import { WorldPondCard } from "./moves/fishing.js";
 import { WorldWarRoom } from "./world-war-room.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -325,6 +326,17 @@ function createStubDeps(): TheWorldClientDeps {
     openApprovals: vi.fn(),
     openCommodoreInConsole: vi.fn(),
     openObjectiveInConsole: vi.fn(),
+    renderConversationFrame: ({ partner, tools, close, origin, onPickCommodore, children }: WorldConversationFrameProps) => (
+      <div data-testid="stub-conversation" data-partner={partner.kind === "admiral" ? "admiral" : `${partner.kind}:${partner.id}`}>
+        {origin ? <button type="button" data-testid="stub-back" onClick={origin.onBack}>{origin.label}</button> : null}
+        {["cmd-1", "cmd-2", "cmd-3"].map((id) => (
+          <button key={id} type="button" data-testid={`stub-pick-${id}`} onClick={() => onPickCommodore(id)}>{id}</button>
+        ))}
+        {tools}
+        {close}
+        {children}
+      </div>
+    ),
     renderActorConversation: () => (
       <div className="stub-drawer-chat">
         <input type="text" className="stub-drawer-input" aria-label="Drawer message" />
@@ -375,7 +387,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { root!.render(wrap(<Harness />)); });
 
-      const input = mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!;
+      const input = mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!;
       expect(input).not.toBeNull();
       setInputValue(input, "walk");
       expect(input.value).toBe("walk");
@@ -391,7 +403,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
       expect(onGuideClose).toHaveBeenCalledTimes(0);
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!.value).toBe("walk");
+      expect(mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!.value).toBe("walk");
 
       // Re-open external modal and click the world backdrop -> closes ONLY the external modal (no double close).
       act(() => { sidebarBtn.click(); });
@@ -403,7 +415,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       // Now guide is topmost: 1st Escape clears query, 2nd Escape closes guide.
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!.value).toBe("");
+      expect(mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!.value).toBe("");
       expect(onGuideClose).toHaveBeenCalledTimes(0);
 
       pressKey(document, "Escape");
@@ -593,18 +605,18 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         ));
       });
       flushRaf();
-      const orderInput = mountNode!.querySelector<HTMLInputElement>(".the-world-sky-cmd-input")!;
+      const orderInput = mountNode!.querySelector<HTMLInputElement>('[data-testid="world-sky-command"] input')!;
       expect(document.activeElement).toBe(orderInput);
 
-      const flagToggle = mountNode!.querySelector<HTMLButtonElement>(".the-world-sky-cmd-btn.is-opflag")!;
+      const flagToggle = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-sky-flag"]')!;
       act(() => { flagToggle.click(); });
       flushRaf();
-      const flagInput = mountNode!.querySelector<HTMLInputElement>(".the-world-opflag-form input")!;
+      const flagInput = mountNode!.querySelector<HTMLInputElement>('[data-testid="world-sky-flag-form"] input')!;
       expect(flagInput).not.toBeNull();
       expect(document.activeElement).toBe(flagInput);
 
       pressKey(flagInput, "Escape");
-      expect(mountNode!.querySelector(".the-world-opflag-form")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-sky-flag-form"]')).toBeNull();
       expect(onSkyClose).toHaveBeenCalledTimes(0);
 
       pressKey(document, "Escape");
@@ -763,10 +775,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
               locale="en"
-              reducedMotion={false}
-              toastMessage={null}
-              hideBottom
-              onCreateCommodore={vi.fn()}
               onStatusBanner={vi.fn()}
             />
             <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
@@ -776,18 +784,18 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { setToolsMenuOpen(true); });
       act(() => { root!.render(wrap(<HudHarness />)); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
 
       // Open external modal -> Escape closes ONLY external modal.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
 
       // Topmost: Escape closes tools popover.
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
 
       // 2. WorldRadialMenu: yields number keys and Escape to external modal, then closes on Escape when topmost.
       act(() => { openActorRadialMenu(SAMPLE_ACTOR.id); });
@@ -859,10 +867,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
               locale="en"
-              reducedMotion
-              toastMessage={null}
-              hideBottom
-              onCreateCommodore={vi.fn()}
               onStatusBanner={onHudStatusBanner}
             />
             {store.interactionMode === "chat" ? (
@@ -915,10 +919,10 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       // Stacked with WorldHud tools popover on top of drawer -> 1st Escape closes tools popover only, 2nd closes drawer.
       act(() => { openActorPanel(SAMPLE_ACTOR.id, "chat", null); });
       act(() => { setToolsMenuOpen(true); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
 
       // Unsaved drawer draft blocks surface-switching HUD actions.
@@ -997,37 +1001,37 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { root!.render(wrap(<PondHarness />)); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       expect(mountNode!.querySelector(".the-world-pond-banner")).toBeNull();
       pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
       expect(onPondClose).toHaveBeenCalledTimes(1);
 
       // Clicking the pond card leave button closes pond view.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
-      const leaveBtn = mountNode!.querySelectorAll<HTMLButtonElement>(".the-world-pond-card-actions button")[1]!;
+      const leaveBtn = mountNode!.querySelectorAll<HTMLButtonElement>('[data-testid="world-pond-card"] button')[1]!;
       act(() => { leaveBtn.click(); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
       expect(onPondClose).toHaveBeenCalledTimes(2);
 
       // Reopen + external modal stacked -> 2x Escape closes top-down.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
 
       // Reopen + dismissAllLayers() closes pond card.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(mountNode!.querySelector('[data-testid="world-pond-card"]')).toBeNull();
     });
 
     it(`closes representative TheWorld surfaces on dismissAllLayers and preserves 1-layer/2-layer Escape LIFO (${mode})`, () => {
@@ -1045,15 +1049,15 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         );
       }
       act(() => { root!.render(wrap(<GuideDismissHarness />)); });
-      expect(mountNode!.querySelector(".the-world-guide-modal")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-books-guide")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-guide-modal")).toBeNull();
+      expect(mountNode!.querySelector(".twk-books-guide")).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
-      const guideSearch = mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!;
+      const guideSearch = mountNode!.querySelector<HTMLInputElement>(".twk-books-guide input")!;
       setInputValue(guideSearch, "walk");
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-guide-modal")).toBeNull();
+      expect(mountNode!.querySelector(".twk-books-guide")).toBeNull();
 
       // 2. WorldQuestBoardModal: single Escape, 2-layer LIFO with external modal, dismissAllLayers with focused input.
       function QuestBoardHarness() {
@@ -1167,10 +1171,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
             <WorldHud
               snapshot={SAMPLE_SNAPSHOT}
               locale="en"
-              reducedMotion
-              toastMessage={null}
-              hideBottom
-              onCreateCommodore={vi.fn()}
               onStatusBanner={vi.fn()}
             />
             <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
@@ -1180,9 +1180,9 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { setToolsMenuOpen(true); });
       act(() => { root!.render(wrap(<HudPopoversHarness />)); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
 
       // Tools popover while overviewMode is active: 1st Escape closes tools only, 2nd exits overviewMode.
       vi.useFakeTimers();
@@ -1191,11 +1191,11 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         act(() => { vi.advanceTimersByTime(200); });
         act(() => { setOverviewMode(true); });
         act(() => { setToolsMenuOpen(true); });
-        expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+        expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
         expect(getWorldStoreSnapshot().overviewMode).toBe(true);
 
         pressKey(document, "Escape");
-        expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+        expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
         expect(getWorldStoreSnapshot().overviewMode).toBe(true);
 
         pressKey(document, "Escape");
@@ -1253,25 +1253,25 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(getWorldStoreSnapshot().selectedDistrictId).toBe(SAMPLE_DISTRICT.id);
       act(() => { setToolsMenuOpen(true); });
       expect(getWorldStoreSnapshot().selectedDistrictId).toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
       expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
 
       act(() => { setToolsMenuOpen(true); });
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
       expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       pressKey(document, "Escape");
       expect(document.querySelector(".external-modal-dialog")).toBeNull();
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
 
       act(() => { setToolsMenuOpen(true); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
-      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".twk-hud-tools")).toBeNull();
       expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
 
       // 5. WorldWarRoom with focused non-empty search query closes immediately on dismissAllLayers().
@@ -1319,7 +1319,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(document.activeElement).not.toBe(chatComposer);
     });
 
-    it(`handles WorldPanelModal tabless console drawer, jump picker mutual exclusion, Escape LIFO, status filtering, and draft guard (${mode})`, () => {
+    it(`handles WorldPanelModal tabless console drawer, header switching, and draft guard (${mode})`, () => {
       const { wrap, flushRaf } = setupHost(withProvider);
       const renderedConvCalls: Array<{ readonly actorId: string; readonly initialIntent?: string | null | undefined; readonly inspectedObjectiveId?: string | null | undefined }> = [];
       let hiddenDraftCommodoreId: string | null = null;
@@ -1362,7 +1362,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       ];
       const switched: Array<{ readonly id: string; readonly mode: string }> = [];
 
-      function JumpPickerHarness() {
+      function HeaderSwitchHarness() {
         const store = useWorldStore();
         const [activeId, setActiveId] = useState("commodore:cmd-2");
         const activeActor = actors.find((a) => a.id === activeId) ?? actors[0]!;
@@ -1393,7 +1393,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { openActorPanel("commodore:cmd-2", "info", null); });
-      act(() => { root!.render(wrap(<JumpPickerHarness />)); });
+      act(() => { root!.render(wrap(<HeaderSwitchHarness />)); });
 
       // Tab bar is completely removed; "info" maps to neural-map intent on the unified Console conversation host.
       expect(mountNode!.querySelectorAll('.the-world-drawer [role="tab"]').length).toBe(0);
@@ -1403,78 +1403,25 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         inspectedObjectiveId: null,
       });
 
-      // Opening jump picker closes open HUD tools menu (mutual exclusion).
-      const trigger = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!;
-      act(() => { setToolsMenuOpen(true); });
-      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(true);
-      act(() => { trigger.click(); });
-      flushRaf();
-      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).not.toBeNull();
-
-      // Opening HUD tools menu while jump picker is open auto-closes jump picker (no overlap).
-      act(() => { setToolsMenuOpen(true); });
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).toBeNull();
-
-      // Re-open via header name trigger, verify dual attention+working filter inclusion, search, and Escape LIFO.
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!.click();
-      });
-      flushRaf();
-      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
-      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(3);
-
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-attention"]')!.click();
-      });
-      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(1);
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-1"]')).not.toBeNull();
-
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-working"]')!.click();
-      });
-      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(2);
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-1"]')).not.toBeNull();
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-2"]')).not.toBeNull();
-
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-filter-all"]')!.click();
-      });
-      const searchInput = mountNode!.querySelector<HTMLInputElement>('[data-testid="world-drawer-jump-search"]')!;
-      setInputValue(searchInput, "cloud");
-      expect(mountNode!.querySelectorAll('[data-testid^="world-drawer-jump-item-"]').length).toBe(1);
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-item-cmd-3"]')).not.toBeNull();
-
-      // 1st Escape clears query; 2nd Escape closes jump popover only (drawer stays open).
-      pressKey(searchInput, "Escape");
-      expect(searchInput.value).toBe("");
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).not.toBeNull();
-      pressKey(searchInput, "Escape");
-      expect(mountNode!.querySelector('[data-testid="world-drawer-jump-popover"]')).toBeNull();
-      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
-
-      // Re-open and 1-click jump to cmd-3 switches in unified "chat" mode.
-      act(() => { trigger.click(); });
-      flushRaf();
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-3"]')!.click();
-      });
+      // Picking another Commodore from the shared Console header switches in unified "chat" mode.
+      const pick = (id: string): void => {
+        act(() => { mountNode!.querySelector<HTMLButtonElement>(`[data-testid="stub-pick-${id}"]`)!.click(); });
+      };
+      pick("cmd-3");
       expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-3", mode: "chat" });
+      expect(mountNode!.querySelector<HTMLElement>('[data-testid="stub-conversation"]')?.dataset.partner).toBe("commodore:cmd-3");
 
-      // Persisted Commodore chat draft does NOT block commodore switching or drawer close.
+      // Picking the Commodore already open changes nothing.
+      const switchedCountBefore = switched.length;
+      pick("cmd-3");
+      expect(switched.length).toBe(switchedCountBefore);
+
+      // A persisted Commodore chat draft does NOT block switching or closing.
       act(() => {
         hiddenDraftCommodoreId = "cmd-3";
         for (const listener of draftListeners) listener();
       });
-      expect(mountNode!.querySelector<HTMLElement>(".the-world-drawer")?.dataset.visibleChatDraft).toBe("true");
-      const switchedCountBefore = switched.length;
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!.click();
-      });
-      flushRaf();
-      act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-item-cmd-1"]')!.click();
-      });
+      pick("cmd-1");
       expect(switched.length).toBe(switchedCountBefore + 1);
       expect(switched[switched.length - 1]).toEqual({ id: "commodore:cmd-1", mode: "chat" });
 
@@ -1484,8 +1431,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         hiddenDraftCommodoreId = null;
         openActorPanel("commodore:cmd-1", "info", null);
       });
-      const closeBtn = mountNode!.querySelector<HTMLButtonElement>('.the-world-drawer button[aria-label="Close panel"]')
-        ?? mountNode!.querySelector<HTMLButtonElement>(".the-world-drawer .the-world-drawer-controls > .the-world-btn.is-icon-only:last-child");
+      const closeBtn = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-close"]');
       expect(closeBtn).not.toBeNull();
       act(() => {
         closeBtn!.click();
@@ -1499,7 +1445,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         for (const listener of draftListeners) listener();
         openActorPanel("commodore:cmd-1", "chat", null);
       });
-      const closeBtnInChat = mountNode!.querySelector<HTMLButtonElement>(".the-world-drawer .the-world-drawer-controls > .the-world-btn.is-icon-only:last-child")!;
+      const closeBtnInChat = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-close"]')!;
       act(() => {
         closeBtnInChat.click();
       });
@@ -1741,18 +1687,15 @@ describe("World drawer composer auto-focus contract", () => {
       ),
     };
 
-    const deletedTaskforces: string[] = [];
 
     function DrawerFocusHarness({
       externalModalOpen = false,
       tfLoaded = false,
       tfRemoved = false,
-      tfPaused = false,
     }: {
       readonly externalModalOpen?: boolean;
       readonly tfLoaded?: boolean;
       readonly tfRemoved?: boolean;
-      readonly tfPaused?: boolean;
     }) {
       taskforceLoaded = tfLoaded;
       const store = useWorldStore();
@@ -1785,9 +1728,9 @@ describe("World drawer composer auto-focus contract", () => {
                   name: `TF ${store.activeRoundtableTaskforceId}`,
                   topic: "",
                   memberCommodoreIds: ["cmd-1", "cmd-2"],
-                  judgingCommodoreIds: tfPaused ? ["cmd-1"] : [],
-                  chainPaused: tfPaused,
-                  chainCount: tfPaused ? 15 : 0,
+                  judgingCommodoreIds: [],
+                  chainPaused: false,
+                  chainCount: 0,
                   loaded: tfLoaded,
                   error: false,
                   removed: tfRemoved,
@@ -1797,7 +1740,6 @@ describe("World drawer composer auto-focus contract", () => {
                 deps={deps}
                 onSelectCommodore={() => undefined}
                 onOpenObjective={() => undefined}
-                onDeleteTaskforce={() => deletedTaskforces.push(store.activeRoundtableTaskforceId!)}
                 onClose={() => closeActorInteraction()}
               />
             ) : null}
@@ -1901,31 +1843,6 @@ describe("World drawer composer auto-focus contract", () => {
     flushRaf();
     const tf2Input = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-input-tf-2"]')!;
     expect(document.activeElement).toBe(tf2Input);
-
-    // U2: chain-paused roundtable drawer shows paused status (never decision/working even with stale judging).
-    act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfPaused={true} />)); });
-    const pausedStatus = mountNode!.querySelector<HTMLElement>('[data-testid="world-roundtable-drawer-status"]');
-    expect(pausedStatus?.getAttribute("data-status")).toBe("paused");
-    expect(pausedStatus?.textContent?.trim()).toBe("Discussion paused");
-    act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfPaused={false} />)); });
-
-    // U1: roundtable drawer isolates destructive delete inside the overflow menu with Escape LIFO.
-    expect(mountNode!.querySelector('[data-testid="world-roundtable-delete-item"]')).toBeNull();
-    act(() => {
-      mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-more-btn"]')!.click();
-    });
-    expect(mountNode!.querySelector('[data-testid="world-roundtable-more-menu"]')).not.toBeNull();
-    // Escape closes the overflow menu first while keeping the drawer open.
-    pressKey(mountNode!.querySelector<HTMLElement>('[data-testid="world-roundtable-more-menu"]')!, "Escape");
-    expect(mountNode!.querySelector('[data-testid="world-roundtable-more-menu"]')).toBeNull();
-    expect(mountNode!.querySelector(".the-world-roundtable-drawer")).not.toBeNull();
-    act(() => {
-      mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-more-btn"]')!.click();
-    });
-    act(() => {
-      mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-delete-item"]')!.click();
-    });
-    expect(deletedTaskforces).toEqual(["tf-2"]);
 
     act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfRemoved={true} />)); });
     act(() => { openRoundtableMeeting("tf-removed"); });
@@ -2633,7 +2550,7 @@ describe("World drawer composer auto-focus contract", () => {
 
       // 1. First objective round-trip
       renderFor("obj-alpha");
-      expect(mount.querySelector('[data-testid="world-drawer-objective-title"]')?.textContent).toBe("별빛 관측 기록 정리");
+      expect(mount.querySelector<HTMLElement>('[data-testid="stub-conversation"]')?.dataset.partner).toBe("objective:obj-alpha");
       expect(seenCalls.at(-1)).toEqual({ inspectedObjectiveId: "obj-alpha", initialIntent: "goals" });
       const openAlphaBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-drawer-open-in-console"]')!;
       expect(openAlphaBtn.getAttribute("aria-label")).toContain("별빛 관측 기록 정리");
@@ -2643,7 +2560,7 @@ describe("World drawer composer auto-focus contract", () => {
 
       // 2. Second distinct objective ("방울이 관측 공백 표시") round-trip under the same commodore
       renderFor("obj-gap");
-      expect(mount.querySelector('[data-testid="world-drawer-objective-title"]')?.textContent).toBe("방울이 관측 공백 표시");
+      expect(mount.querySelector<HTMLElement>('[data-testid="stub-conversation"]')?.dataset.partner).toBe("objective:obj-gap");
       expect(seenCalls.at(-1)).toEqual({ inspectedObjectiveId: "obj-gap", initialIntent: "goals" });
       const openGapBtn = mount.querySelector<HTMLButtonElement>('[data-testid="world-drawer-open-in-console"]')!;
       expect(openGapBtn.getAttribute("aria-label")).toContain("방울이 관측 공백 표시");

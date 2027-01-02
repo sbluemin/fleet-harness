@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { PlayCard, PlayRow } from "../../surfaces/acts/play-card.js";
+import { KitButton } from "../../surfaces/kit/world-kit.js";
 import { WorldIcon } from "../../surfaces/world-icons.js";
 import { playCanyonEchoSound } from "./audio.js";
 import {
@@ -114,160 +116,38 @@ export function CanyonEchoOverlay({
   const activeShoutChoice =
     SHOUT_CHOICES.find((choice) => choice.id === selectedShout) ?? SHOUT_CHOICES[0]!;
 
+  const call = pickCanyonEchoText(activeShoutChoice.label, locale);
+  const fresh = isNewDiscovery && currentConfirmedDiscovered;
   return (
-    <aside
-      className="the-world-canyon-echo"
-      role="dialog"
-      aria-modal="false"
-      aria-label={isEn ? "Canyon Echo Spot" : "붉은 협곡 메아리 자리"}
-    >
-      <header className="the-world-canyon-echo-header">
-        <div className="the-world-canyon-echo-title-wrap">
-          <span className="the-world-canyon-echo-icon">
-            <WorldIcon name={spot.icon} size={16} tone={spot.tone} />
-          </span>
-          <div className="the-world-canyon-echo-heading">
-            <div className="the-world-canyon-echo-title-row">
-              <h2 className="the-world-canyon-echo-title">
-                {pickCanyonEchoText(spot.name, locale)}
-              </h2>
-              {spot.isHidden ? (
-                <span className="the-world-canyon-echo-badge is-hidden-spot">
-                  {isEn ? "Hidden" : "숨은 자리"}
-                </span>
-              ) : null}
-              {isNewDiscovery && currentConfirmedDiscovered ? (
-                <span className="the-world-canyon-echo-badge is-new">
-                  {isEn ? "Discovered" : "새로 찾음"}
-                </span>
-              ) : null}
-            </div>
-            <p className="the-world-canyon-echo-subtitle">
-              {pickCanyonEchoText(spot.subtitle, locale)}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="the-world-canyon-echo-close"
-          onClick={onClose}
-          aria-label={isEn ? "Close echo panel" : "메아리 창 닫기"}
-        >
-          <WorldIcon name="close" size={14} />
-        </button>
-      </header>
-
-      <div className="the-world-canyon-echo-wave-box" aria-live="polite">
-        <div className="the-world-canyon-echo-call-line" key={`call-${echoPulseKey}`}>
-          <span className="the-world-canyon-echo-call-label">
-            {isEn ? "You" : "외침"}
-          </span>
-          <span className="the-world-canyon-echo-call-text">
-            {pickCanyonEchoText(activeShoutChoice.label, locale)}
-          </span>
-        </div>
-
-        <ol className="the-world-canyon-echo-replies">
-          {visibleReplies.map((reply, index) => (
-            <li
-              key={`${echoPulseKey}-${index}`}
-              className="the-world-canyon-echo-reply"
-              data-depth={Math.min(4, index)}
-            >
-              <span className="the-world-canyon-echo-reply-dot" aria-hidden="true" />
-              <span className="the-world-canyon-echo-reply-text">{reply.text}</span>
-            </li>
-          ))}
-        </ol>
+    <PlayCard locale={isEn ? "en" : "ko"} icon={spot.icon} name={pickCanyonEchoText(spot.name, locale)} onClose={onClose}
+      line={(
+        <>
+          {pickCanyonEchoText(spot.subtitle, locale)}
+          {fresh ? <b> {spot.isHidden ? (isEn ? "You found a hidden spot!" : "숨은 자리를 찾았어요!") : isEn ? "New spot!" : "새로 찾은 자리예요!"}</b> : null}
+        </>
+      )}
+      action={<KitButton size="lg" tone="pri" onClick={() => triggerShout(selectedShout)}>{isEn ? "Shout again" : "한 번 더 외치기"}</KitButton>}>
+      <div className="twk-acts-wrap" role="group" aria-label={isEn ? "Choose a shout" : "외칠 말 고르기"}>
+        {SHOUT_CHOICES.map((choice) => (
+          <KitButton key={choice.id} tone="soft" on={choice.id === selectedShout} aria-pressed={choice.id === selectedShout} onClick={() => triggerShout(choice.id)}>
+            {pickCanyonEchoText(choice.label, locale)}
+          </KitButton>
+        ))}
       </div>
-
-      <div
-        className="the-world-canyon-echo-shouts"
-        role="group"
-        aria-label={isEn ? "Choose a shout" : "외칠 말 고르기"}
-      >
-        {SHOUT_CHOICES.map((choice) => {
-          const isSelected = choice.id === selectedShout;
-          return (
-            <button
-              key={choice.id}
-              type="button"
-              className={`the-world-canyon-echo-shout-btn${isSelected ? " is-selected" : ""}`}
-              onClick={() => triggerShout(choice.id)}
-            >
-              {pickCanyonEchoText(choice.label, locale)}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="the-world-canyon-echo-footer">
-        <button
-          type="button"
-          className="the-world-canyon-echo-journal-toggle"
-          aria-expanded={journalOpen}
-          onClick={() => setJournalOpen((open) => !open)}
-        >
-          <WorldIcon name="compass" size={14} tone="amber" />
-          <span className="the-world-canyon-echo-journal-label">
-            {isEn ? "Echo Spots" : "메아리 자리 기록"}
-          </span>
-          <span className="the-world-canyon-echo-journal-count">
-            {discoveredCount} / {totalSpots}
-          </span>
-          <WorldIcon name={journalOpen ? "chevronUp" : "chevronDown"} size={13} />
-        </button>
-      </div>
-
-      {journalOpen ? (
-        <ul className="the-world-canyon-echo-journal-list">
-          {CANYON_ECHO_SPOTS.map((entry) => {
-            const found = isEchoSpotDiscovered(records, entry.slug);
-            const isCurrent = entry.slug === spot.slug;
-            return (
-              <li
-                key={entry.slug}
-                className={`the-world-canyon-echo-journal-item${found ? " is-found" : ""}${isCurrent ? " is-current" : ""}`}
-              >
-                <div className="the-world-canyon-echo-journal-row">
-                  <span className="the-world-canyon-echo-journal-icon">
-                    <WorldIcon
-                      name={found ? entry.icon : "question"}
-                      size={13}
-                      tone={found ? entry.tone : "inherit"}
-                    />
-                  </span>
-                  <span className="the-world-canyon-echo-journal-name">
-                    {found || !entry.isHidden
-                      ? pickCanyonEchoText(entry.name, locale)
-                      : isEn
-                        ? "Hidden Echo Spot"
-                        : "숨은 메아리 자리"}
-                  </span>
-                  <span className="the-world-canyon-echo-journal-status">
-                    {found
-                      ? isEn
-                        ? "Heard"
-                        : "울림"
-                      : entry.isHidden
-                        ? isEn
-                          ? "Hidden"
-                          : "숨음"
-                        : isEn
-                          ? "Unheard"
-                          : "미발견"}
-                  </span>
-                </div>
-                <p className="the-world-canyon-echo-journal-note">
-                  {found
-                    ? pickCanyonEchoText(entry.subtitle, locale)
-                    : pickCanyonEchoText(entry.hint, locale)}
-                </p>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-    </aside>
+      <p className="twk-acts-echo twk-acts-pad" aria-live="polite" key={echoPulseKey}>
+        <b>{call}</b>
+        {visibleReplies.map((reply, index) => <span key={index} data-depth={Math.min(4, index)}>{reply.text}</span>)}
+      </p>
+      <PlayRow art={<WorldIcon name={journalOpen ? "chevronUp" : "chevronDown"} size={14} />} name={isEn ? "Spots you found" : "찾은 자리"} note={`${discoveredCount}/${totalSpots}`}
+        aria-expanded={journalOpen} onPress={() => setJournalOpen((open) => !open)} />
+      {journalOpen ? CANYON_ECHO_SPOTS.map((entry) => {
+        const found = isEchoSpotDiscovered(records, entry.slug);
+        return (
+          <PlayRow key={entry.slug} done={found} on={entry.slug === spot.slug}
+            name={found || !entry.isHidden ? pickCanyonEchoText(entry.name, locale) : isEn ? "Hidden spot" : "숨은 자리"}
+            sub={pickCanyonEchoText(found ? entry.subtitle : entry.hint, locale)} />
+        );
+      }) : null}
+    </PlayCard>
   );
 }

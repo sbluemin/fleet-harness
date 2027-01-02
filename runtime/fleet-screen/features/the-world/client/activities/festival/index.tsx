@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { WorldIcon } from "../../surfaces/world-icons.js";
 import { getWorldProp } from "../../props/index.js";
+import { PlayCard } from "../../surfaces/acts/play-card.js";
+import { KitButton, KitField, KitPips, KitSeg } from "../../surfaces/kit/world-kit.js";
 import type { WorldActivityDefinition, WorldActivityOverlayProps } from "../activity-contract.js";
 import { calendar, FESTIVALS, type Festival } from "./calendar.js";
 import { festivalStage, gate } from "./stage.js";
@@ -75,61 +76,50 @@ function FestivalGame({ ctx, item, onClose }: {
     if (step + 1 === goal) void complete();
   }
 
-  const field = id === "blossoms" || id === "sparkler";
+  const sky = id === "blossoms" || id === "sparkler";
+  const again = () => {
+    ctx.sendEngineCommand("progress", 0);
+    setStep(0); setWish(""); setResult(null); busy.current = false;
+  };
+  const action = result === "done" ? <KitButton size="lg" tone="pri" icon="retry" onClick={again}>{en ? "Play again" : "한 번 더"}</KitButton>
+    : result === "failed" ? <KitButton size="lg" tone="pri" onClick={() => void complete()}>{en ? "Retry saving" : "저장 다시 시도"}</KitButton>
+    : result === "saving" || sky ? null
+    : id === "lantern" ? <KitButton type="submit" form="twk-acts-wish" size="lg" tone="pri" disabled={!wish.trim()}>{en ? "Release the lantern" : "풍등 띄우기"}</KitButton>
+    : (
+      <KitButton size="lg" tone="pri" onClick={play}>
+        {id === "moon" ? (en ? ["Knead", "Fill with sesame", "Pinch the edges"] : ["반죽하기", "깨소 넣기", "반달 모양 빚기"])[step]
+          : (en ? "Deliver" : "살금살금 배달")}
+      </KitButton>
+    );
   return (
-    <section className="the-world-festival" role="dialog" aria-label={title[en ? "en" : "ko"]}
-      onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
-      {id === "blossoms" && !result && <Petals en={en} onCatch={play} />}
-      {id === "sparkler" && <Fireworks en={en} onLaunch={() => {
-        if (result === "done") ctx.playSfx("pop");
-        else play();
-      }} />}
-      <div className="the-world-festival-panel">
-        <header>
-          {FESTIVALS.map(f => (
-            <button key={f.id} type="button" aria-pressed={f === item} onClick={() => ctx.openOverlay(f.id)}>
-              <WorldIcon name={f.icon} tone="inherit" size={15} />{en ? f.en : f.ko}
-            </button>
-          ))}
-          <button type="button" aria-label={en ? "Close" : "닫기"} onClick={onClose}>
-            <WorldIcon name="close" tone="inherit" size={16} />
-          </button>
-        </header>
-        <p className="the-world-festival-season">
-          {event.active ? (en ? "Festival prize" : "축제 한정") : (en ? "Practice" : "연습")}
-          {" · "}{prize.name[en ? "en" : "ko"]}
-          {!event.active && next && (en ? " · Starts " + next : " · " + next + "부터")}
-        </p>
-        <strong>{texts[id][(en ? 1 : 0) + (result === "done" ? 2 : 0)]}
-          {field && !result && <span> · {step}/{goal}</span>}
-        </strong>
-        {result === "done" ? (
-          <button type="button" className="the-world-btn" onClick={() => {
-            ctx.sendEngineCommand("progress", 0);
-            setStep(0); setWish(""); setResult(null); busy.current = false;
-          }}>{en ? "Play again" : "한 번 더"}</button>
-        ) : result === "failed" ? (
-          <button type="button" className="the-world-btn" onClick={() => void complete()}>
-            {en ? "Retry saving" : "저장 다시 시도"}</button>
-        ) : result === "saving" ? null : id === "lantern" ? (
-          <form onSubmit={e => { e.preventDefault(); if (wish.trim()) play(); }}>
-            <input type="text" value={wish} maxLength={48} aria-label={en ? "Wish" : "소원"}
-              onKeyDown={e => { if (e.key !== "Escape") e.stopPropagation(); }}
-              onChange={e => setWish(e.target.value)} placeholder={en ? "My wish this year" : "올해 이루고 싶은 일"} />
-            <button className="the-world-prop-primary" disabled={!wish.trim()}>{en ? "Release" : "띄우기"}</button>
+    <>
+      {sky && !(id === "blossoms" && result) ? (
+        <div className="the-world-festival" onPointerDown={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
+          {id === "blossoms" ? <Petals en={en} onCatch={play} /> : <Fireworks en={en} onLaunch={() => {
+            if (result === "done") ctx.playSfx("pop");
+            else play();
+          }} />}
+        </div>
+      ) : null}
+      <PlayCard locale={ctx.locale} icon="gift" name={title[en ? "en" : "ko"]} onClose={onClose} line={texts[id][(en ? 1 : 0) + (result === "done" ? 2 : 0)]} action={action}>
+        <KitSeg value={id} label={title[en ? "en" : "ko"]} onChange={next => ctx.openOverlay(next)} options={FESTIVALS.map(f => ({ value: f.id, label: en ? f.en : f.ko }))} />
+        {id === "lantern" && !result ? (
+          <form id="twk-acts-wish" className="twk-fx twk-acts-pad" onSubmit={e => { e.preventDefault(); if (wish.trim()) play(); }}>
+            <KitField icon="note" value={wish} onChange={setWish} maxLength={48} label={en ? "Wish" : "소원"} placeholder={en ? "My wish this year" : "올해 이루고 싶은 일"}
+              onKeyDown={e => { if (e.key !== "Escape") e.stopPropagation(); }} />
           </form>
-        ) : field ? null : (
-          <div className="the-world-festival-actions">
-            {id === "parcel" && <span role="status">{awake ? (en ? "Awake! Wait…" : "깨어 있어요! 잠깐만…") : (en ? "Asleep" : "모두 잠들었어요")}</span>}
-            <button type="button" className="the-world-prop-primary" onClick={play}>
-              {id === "moon" ? (en ? ["Knead", "Fill with sesame", "Pinch the edges"] : ["반죽하기", "깨소 넣기", "반달 모양 빚기"])[step]
-                : (en ? "Deliver" : "살금살금 배달")}
-              {" · "}{step}/{goal}
-            </button>
-          </div>
-        )}
-      </div>
-    </section>
+        ) : null}
+        {goal > 1 && !result ? (
+          <p className="twk-fx twk-acts-pad"><KitPips done={step} total={goal} />
+            {id === "parcel" ? <span role="status">{awake ? (en ? "Awake! Wait." : "깨어 있어요! 잠깐만요.") : (en ? "All asleep" : "모두 잠들었어요")}</span> : null}
+          </p>
+        ) : null}
+        <p className="twk-sub twk-acts-pad">
+          {event.active ? (en ? `On now. Prize: ${prize.name.en}` : `지금 열려 있어요. 상품은 ${prize.name.ko}`)
+            : next ? (en ? `Starts ${next}. Practice until then.` : `${next}부터 열려요. 지금은 연습할 수 있어요.`) : en ? "Practice" : "연습이에요."}
+        </p>
+      </PlayCard>
+    </>
   );
 }
 

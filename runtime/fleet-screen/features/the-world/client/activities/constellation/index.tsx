@@ -93,7 +93,6 @@ function ConstellationActivityOverlay({ ctx, onClose }: WorldActivityOverlayProp
     <ConstellationOverlay
       locale={ctx.locale}
       currentSeason={ctx.season}
-      nightFactor={ctx.nightFactor}
       storage={ctx.storage}
       onClose={handleClose}
       onSkyChanged={(notes, season) => {

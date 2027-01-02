@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import type { WorldActivityOverlayProps } from "../activity-contract.js";
-import { WorldIcon } from "../../surfaces/world-icons.js";
+import { PlayCard } from "../../surfaces/acts/play-card.js";
+import { KitButton, KitProgress } from "../../surfaces/kit/world-kit.js";
 import {
   BUBBLE_ITEM_ID,
   BUBBLE_MAX_COMFORT_STACK,
@@ -13,7 +14,6 @@ import {
   pickBubbleText,
 } from "./bubble-play-copy.js";
 import type { BubbleChaseStatusSnapshot } from "./bubble-play-stage.js";
-import "./bubble-play.css";
 
 export const BubblePlayOverlay = memo(function BubblePlayOverlay({
   ctx,
@@ -164,74 +164,25 @@ export const BubblePlayOverlay = memo(function BubblePlayOverlay({
   }
 
   return (
-    <section
-      className="the-world-bubble-play-hud"
-      role="dialog"
-      aria-label={pickBubbleText(BUBBLE_PLAY_COPY.title, locale)}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <header className="the-world-bubble-play-head">
-        <div className="the-world-bubble-play-title-wrap">
-          <WorldIcon name="sparkle" tone="cerulean" size={16} />
-          <h3 className="the-world-bubble-play-title">{pickBubbleText(BUBBLE_PLAY_COPY.title, locale)}</h3>
-        </div>
-        <div className="the-world-bubble-play-badges">
-          <span
-            className={`the-world-bubble-play-pill${isEmpty ? " is-empty" : ""}`}
-            data-testid="bubble-solution-count"
-          >
-            <span>{pickBubbleText(BUBBLE_PLAY_COPY.solutionLabel, locale)}</span>
-            <strong>{formatSolutionCount(solutionCount, locale)}</strong>
-          </span>
-          {bestPops > 0 && (
-            <span className="the-world-bubble-play-pill" data-testid="bubble-best-pops">
-              <WorldIcon name="trophy" tone="amber" size={12} />
-              <strong>{bestPops}</strong>
-            </span>
-          )}
-        </div>
-      </header>
-
-      <p
-        className={`the-world-bubble-play-status${chaseStatus.chasingCount > 0 ? " is-chasing" : ""}`}
-        data-testid="bubble-chase-status"
-      >
-        {statusText}
-      </p>
-
-      <div className="the-world-bubble-play-actions">
-        <button
-          type="button"
-          className="the-world-bubble-play-btn is-primary"
-          disabled={busy}
-          onClick={handleBlow}
-          data-testid="bubble-primary-action"
-        >
-          {isEmpty
-            ? `${pickBubbleText(BUBBLE_PLAY_COPY.refillButton, locale)} (+${BUBBLE_REFILL_AMOUNT})`
-            : `${pickBubbleText(BUBBLE_PLAY_COPY.blowButton, locale)} (-1 · Space)`}
-        </button>
-        {!isEmpty && canRefill && (
-          <button
-            type="button"
-            className="the-world-bubble-play-btn"
-            disabled={busy}
-            onClick={handleRefill}
-            data-testid="bubble-refill"
-          >
-            +{Math.min(BUBBLE_REFILL_AMOUNT, BUBBLE_MAX_COMFORT_STACK - solutionCount)}{" "}
-            {pickBubbleText(BUBBLE_PLAY_COPY.refillShort, locale)}
-          </button>
-        )}
-        <button
-          type="button"
-          className="the-world-bubble-play-btn"
-          onClick={onClose}
-          data-testid="bubble-close"
-        >
-          {pickBubbleText(BUBBLE_PLAY_COPY.closeButton, locale)}
-        </button>
+    <PlayCard locale={locale} icon="sparkle" name={pickBubbleText(BUBBLE_PLAY_COPY.title, locale)} onClose={onClose}
+      line={<span data-testid="bubble-chase-status">{statusText}</span>}
+      action={(
+        <>
+          {!isEmpty && canRefill ? (
+            <KitButton size="lg" tone="soft" disabled={busy} onClick={handleRefill} data-testid="bubble-refill">
+              {pickBubbleText(BUBBLE_PLAY_COPY.refillShort, locale)} +{Math.min(BUBBLE_REFILL_AMOUNT, BUBBLE_MAX_COMFORT_STACK - solutionCount)}
+            </KitButton>
+          ) : null}
+          <KitButton size="lg" tone="pri" keyHint="Space" disabled={busy} onClick={handleBlow} data-testid="bubble-primary-action">
+            {pickBubbleText(isEmpty ? BUBBLE_PLAY_COPY.refillButton : BUBBLE_PLAY_COPY.blowButton, locale)}
+          </KitButton>
+        </>
+      )}>
+      <div className="twk-fx twk-acts-pad">
+        <span data-testid="bubble-solution-count">{formatSolutionCount(solutionCount, locale)}</span>
+        <KitProgress done={solutionCount} total={BUBBLE_MAX_COMFORT_STACK} label={pickBubbleText(BUBBLE_PLAY_COPY.solutionLabel, locale)} />
+        {bestPops > 0 ? <span className="twk-sub" data-testid="bubble-best-pops">{pickBubbleText(BUBBLE_PLAY_COPY.bestLabel, locale)} {bestPops}</span> : null}
       </div>
-    </section>
+    </PlayCard>
   );
 });

@@ -17,7 +17,6 @@ import {
   type ResolvedRailEntry,
 } from "./feature-registry-context.js";
 import { quotaClient, installQuotaClient } from "../../../../features/quota/client/index.js";
-import { TasksCommanderList } from "../../../../features/objectives/client/commanders/commander-tasks-list.js";
 import { openCommanderConversation } from "../../../../features/objectives/client/commanders/commander-navigation.js";
 import { currentAvatarFuzz } from "../../../../features/character/portrait/mongle-renderer.js";
 import { setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
@@ -159,7 +158,6 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         useWorldTaskforces: bridge.useWorldTaskforces,
         useWorldTaskforceLive: bridge.useWorldTaskforceLive,
         renderTaskforceConversation: bridge.renderTaskforceConversation,
-        deleteTaskforceInConsole: bridge.deleteTaskforceInConsole,
         openTaskforceInConsole: bridge.openTaskforceInConsole,
         openCreateTaskforce: bridge.openCreateTaskforce,
         syncSelectedCommodoreInConsole: bridge.syncSelectedCommodoreInConsole,
@@ -194,6 +192,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         fillCommodoreChatDraft: bridge.fillCommodoreChatDraftInWorld,
         hasCommodoreChatDraft: bridge.hasCommodoreChatDraftInWorld,
         subscribeCommodoreChatDraft: bridge.subscribeCommodoreChatDraftInWorld,
+        renderConversationFrame: bridge.renderConversationFrame,
         renderActorConversation: bridge.renderActorConversation,
         useObjectiveSummary: bridge.useObjectiveSummaryInWorld,
         resolveObjectiveCommodoreId: bridge.resolveObjectiveCommodoreIdInWorld,
@@ -244,7 +243,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         installWorldFleet(async (server) => (await import("./world-bridge.js")).ensureMachineMetrics(server)),
         installConsoleExecution(deps),
         admiral.install({ models: deps.models }),
-        commodore.install({ chat: deps.chat, rail: deps.rail, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, models: deps.models, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, tasksList: { List: TasksCommanderList }, worldRoundtable: { openTaskforce: theWorld.enterTaskforceRoundtable } }),
+        commodore.install({ chat: deps.chat, rail: deps.rail, consoleEvents: deps.consoleEvents, consoleState: deps.consoleState, models: deps.models, conversation: deps.conversation, theaterInbox: deps.theaterInbox, objectiveRecords: deps.objectiveRecords, navigate: deps.navigate, mobileSessions: { List: MobileCommodoreSessions, useAttentionCount: useMobileCommodoreAttentionCount }, mobileActions: { delete: openCommodoreDeleteSheet, editLook: ({ commodoreId, label, alias }) => openCommodoreLookSheet(commodoreId, label, alias) }, worldRoundtable: { openTaskforce: theWorld.enterTaskforceRoundtable } }),
         objectives.install({ consoleState: deps.consoleState, objectiveRecords: deps.objectiveRecords, rail: deps.rail, conversation: deps.conversation }),
         installQuotaClient({ settings: createSettingsDocumentApi("/api/v1/settings/quota") }),
       ];

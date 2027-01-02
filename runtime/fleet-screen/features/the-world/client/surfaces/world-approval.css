@@ -1,4 +1,4 @@
-/* 퀘스트와 사령관 대화가 쓰는 승인 카드. 결정 서랍과 점호는 `decide/decide.css`가 입힌다. */
+/* 퀘스트가 쓰는 승인 카드. 결정 서랍과 점호는 `decide/decide.css`가 입힌다. */
 
 .the-world-approval-card-header {
   display: flex;
@@ -511,35 +511,4 @@
   --canvas-abyss: oklch(18% 0.024 32);
   --surface-panel-raised: oklch(26% 0.026 38 / 58%);
   color: var(--text-primary);
-}
-
-/* 사령관 드로어 헤더 '승인 대기 ▾' 공용 approval-surface 배치 */
-.the-world-drawer.is-approval-open {
-  overflow: visible;
-}
-
-.the-world-drawer.is-approval-open .the-world-drawer-head {
-  z-index: 12;
-}
-
-.the-world-drawer .approval-surface.the-world-drawer-approval-surface {
-  position: absolute;
-  top: calc(100% + 5px);
-  left: 10px;
-  right: 10px;
-  width: auto;
-  max-height: min(460px, calc(100cqh - 140px));
-  z-index: 20;
-}
-
-.the-world-drawer .approval-surface.the-world-drawer-approval-surface .approval-surface-head {
-  gap: 8px;
-}
-
-.the-world-drawer .approval-surface.the-world-drawer-approval-surface .the-world-approval-link-btn {
-  margin-left: auto;
-}
-
-.the-world-drawer .approval-surface.the-world-drawer-approval-surface .the-world-approval-link-btn + .approval-close {
-  margin-left: 0;
 }

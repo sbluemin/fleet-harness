@@ -781,7 +781,7 @@ describe("in-world permission approval flow", () => {
     expect(container.querySelector('[data-testid="world-muster-note-result-panel"]')).toBeNull();
   });
 
-  it("shows countdown and <=30s low warning on collapsed WorldHud approval chip", () => {
+  it("shows countdown and <=30s low warning on the WorldHud decisions button", () => {
     vi.useFakeTimers();
     const baseNow = 1_770_000_000_000;
     vi.setSystemTime(baseNow);
@@ -801,13 +801,9 @@ describe("in-world permission approval flow", () => {
           <WorldHud
             snapshot={snapshot}
             locale="ko"
-            reducedMotion={false}
-            toastMessage={null}
-            hideBottom={false}
             pendingApprovalsCount={2}
             soonestApprovalExpiresAt={expiresAt}
             renderApprovalLifeRing={renderApprovalLifeRing}
-            approvalCardCollapsed
             onStatusBanner={vi.fn()}
           />,
         );
@@ -817,7 +813,6 @@ describe("in-world permission approval flow", () => {
       renderHud(baseNow + 95_000);
       const chip = container.querySelector<HTMLButtonElement>('[data-hud-entry="approvals"]');
       expect(chip).not.toBeNull();
-      expect(chip?.getAttribute("data-approval-collapsed")).toBe("true");
       expect(chip?.getAttribute("data-approval-low")).toBe("false");
       expect(chip?.classList.contains("is-low")).toBe(false);
       expect(container.querySelector('[data-testid="world-hud-approval-timer"]')?.textContent).toBe("1:35");
@@ -828,7 +823,6 @@ describe("in-world permission approval flow", () => {
       const lowChip = container.querySelector<HTMLButtonElement>('[data-hud-entry="approvals"]');
       expect(lowChip?.getAttribute("data-approval-low")).toBe("true");
       expect(lowChip?.classList.contains("is-low")).toBe(true);
-      expect(container.querySelector(".the-world-bar.is-status-bar.is-approval-low")).not.toBeNull();
       expect(container.querySelector('[data-testid="world-hud-approval-timer"]')?.classList.contains("is-low")).toBe(true);
       expect(container.querySelector('[data-testid="world-hud-approval-timer"]')?.textContent).toBe("0:24");
     } finally {

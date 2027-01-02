@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { STAR_RECORD } from "../star-trail/chapters.js";
 import { visitShard } from "../star-trail/travel.js";
-import { WorldIcon } from "../../surfaces/world-icons.js";
+import { PlayCard, PlayRow } from "../../surfaces/acts/play-card.js";
+import { KitButton } from "../../surfaces/kit/world-kit.js";
+import { visitStele } from "./travel.js";
 import {
   STELE_CHAPTERS,
   STELE_CHAPTER_BY_SLUG,
@@ -30,7 +32,6 @@ export interface SteleStoryOverlayProps {
 function SteleRuneGlyph({ kind, size = 24 }: { readonly kind: SteleGlyphKind; readonly size?: number }): ReactElement {
   return (
     <svg
-      className="the-world-stele-glyph-svg"
       width={size}
       height={size}
       viewBox="0 0 24 24"
@@ -121,167 +122,52 @@ export function SteleStoryOverlay({
   const isSelectedDiscovered = isSteleDiscovered(records, chapter.slug);
   const nextUndiscovered = findNextUndiscoveredChapter(records, chapter.index);
 
+  const ko = locale === "ko";
+  const active = chapter.slug === activeSlug;
+  const verse = showCompleteTale ? pickSteleText(STELE_EPILOGUE.body, locale)
+    : isSelectedDiscovered ? pickSteleText(chapter.verse, locale)
+    : saving && active ? (ko ? "문양을 기록하는 중이에요." : "Recording the glyph.")
+    : saveFailed && active ? (ko ? "기록을 저장하지 못했어요. 잠시 뒤 이 비석 앞에서 다시 읽어 주세요." : "Could not save this glyph. Read the stele again in a moment.")
+    : pickSteleText(chapter.clue, locale);
+
   return (
-    <section
-      className="the-world-stele-panel"
-      role="dialog"
-      aria-label={locale === "ko" ? "유적의 숲 비석 이야기" : "Ruined Forest Stele Chronicle"}
-    >
-      <header className="the-world-stele-header">
-        <div className="the-world-stele-title-row">
-          <span className="the-world-stele-badge" aria-hidden="true">
-            <SteleRuneGlyph kind={chapter.glyph} size={20} />
-          </span>
-          <div className="the-world-stele-heading">
-            <div className="the-world-stele-kicker">
-              <span>{locale === "ko" ? "유적의 숲 옛이야기" : "Ruined Forest Chronicle"}</span>
-              <span className="the-world-stele-count">
-                {discoveredCount} / {STELE_CHAPTERS.length}
-              </span>
-            </div>
-            <h2 className="the-world-stele-title">
-              {showCompleteTale
-                ? pickSteleText(STELE_EPILOGUE.title, locale)
-                : isSelectedDiscovered
-                  ? pickSteleText(chapter.title, locale)
-                  : locale === "ko"
-                    ? `제${chapter.index + 1}장 · 아직 읽지 못한 문양`
-                    : `Chapter ${chapter.index + 1} · Unread Glyph`}
-            </h2>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="the-world-stele-close"
-          onClick={onClose}
-          aria-label={locale === "ko" ? "닫기" : "Close"}
-        >
-          <WorldIcon name="close" size={14} />
-        </button>
-      </header>
-
-      <nav
-        className="the-world-stele-chapters"
-        aria-label={locale === "ko" ? "문양 조각 목록" : "Glyph fragments"}
-      >
-        {STELE_CHAPTERS.map((item) => {
-          const unlocked = isSteleDiscovered(records, item.slug);
-          const active = !showCompleteTale && item.slug === selectedSlug;
-          return (
-            <button
-              key={item.slug}
-              type="button"
-              className={`the-world-stele-slot${unlocked ? " is-unlocked" : " is-locked"}${active ? " is-active" : ""}`}
-              onClick={() => {
-                setShowCompleteTale(false);
-                setSelectedSlug(item.slug);
-                if (unlocked) onReplayResonance?.(item.index);
-              }}
-              aria-pressed={active}
-              aria-label={
-                unlocked
-                  ? pickSteleText(item.title, locale)
-                  : locale === "ko"
-                    ? `${item.index + 1}번째 미발견 문양`
-                    : `Undiscovered glyph ${item.index + 1}`
-              }
-            >
-              <SteleRuneGlyph kind={item.glyph} size={16} />
-              <span className="the-world-stele-slot-num">{item.index + 1}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {showCompleteTale ? (
-        <div className="the-world-stele-complete">
-          <p className="the-world-stele-epilogue">{pickSteleText(STELE_EPILOGUE.body, locale)}</p>
-          <button type="button" className="the-world-stele-action" onClick={() => {
-            onClose();
-            visitShard(records[STAR_RECORD] ?? 0);
-          }}>
-            {locale === "ko" ? "뒷이야기 · 여덟 지역의 별 조각" : "Continue the tale · Eight star fragments"}
-          </button>
-          <ol className="the-world-stele-full-list">
-            {STELE_CHAPTERS.map((item) => (
-              <li key={item.slug} className="the-world-stele-full-item">
-                <span className="the-world-stele-full-name">{pickSteleText(item.title, locale)}</span>
-                <p className="the-world-stele-full-verse">{pickSteleText(item.verse, locale)}</p>
-              </li>
-            ))}
-          </ol>
-        </div>
-      ) : isSelectedDiscovered ? (
-        <div className="the-world-stele-body">
-          <div className="the-world-stele-meta">
-            <span className="the-world-stele-location">
-              <WorldIcon name="compass" size={13} tone="amber" />
-              {pickSteleText(chapter.locationLabel, locale)} · {pickSteleText(chapter.glyphName, locale)}
-            </span>
-            {isNewDiscovery && chapter.slug === activeSlug && (
-              <span className="the-world-stele-new">
-                {locale === "ko" ? "새 문양 발견" : "New Glyph"}
-              </span>
-            )}
-          </div>
-          <p className="the-world-stele-verse">{pickSteleText(chapter.verse, locale)}</p>
-        </div>
-      ) : (
-        <div className="the-world-stele-body is-mystery">
-          <p className="the-world-stele-mystery-label">
-            {saving && chapter.slug === activeSlug
-              ? locale === "ko"
-                ? "문양을 기록하는 중…"
-                : "Recording glyph…"
-              : saveFailed && chapter.slug === activeSlug
-                ? locale === "ko"
-                  ? "기록을 저장하지 못했어요"
-                  : "Could not save this glyph"
-                : locale === "ko"
-                  ? "아직 깨어나지 않은 문양"
-                  : "This glyph still sleeps"}
-          </p>
-          <p className="the-world-stele-clue-text">
-            {saveFailed && chapter.slug === activeSlug
-              ? locale === "ko"
-                ? "잠시 뒤 이 비석 앞에서 다시 시도해 주세요."
-                : "Please try reading this stele again in a moment."
-              : pickSteleText(chapter.clue, locale)}
-          </p>
-        </div>
+    <PlayCard locale={locale} icon="note" name={ko ? "비석 이야기" : "Stele tale"} onClose={onClose}
+      line={(
+        <>
+          <b className="twk-acts-verse">{showCompleteTale ? pickSteleText(STELE_EPILOGUE.title, locale)
+            : isSelectedDiscovered ? pickSteleText(chapter.title, locale)
+            : ko ? `제${chapter.index + 1}장. 아직 읽지 못한 문양` : `Chapter ${chapter.index + 1}. Not read yet`}</b>
+          {verse}
+        </>
       )}
-
-      <footer className="the-world-stele-footer">
-        {isComplete ? (
-          <div className="the-world-stele-complete-bar">
-            <span className="the-world-stele-complete-note">
-              <WorldIcon name="sparkle" size={14} tone="amber" />
-              {locale === "ko" ? "여섯 문양이 모두 이어졌습니다" : "All six glyphs are restored"}
-            </span>
-            <button
-              type="button"
-              className="the-world-stele-action"
-              onClick={() => setShowCompleteTale((prev) => !prev)}
-            >
-              {showCompleteTale
-                ? locale === "ko"
-                  ? "조각 보기"
-                  : "View Glyph"
-                : locale === "ko"
-                  ? "이야기 전체 읽기"
-                  : "Read Full Story"}
-            </button>
-          </div>
-        ) : nextUndiscovered ? (
-          <div className="the-world-stele-next-clue">
-            <span className="the-world-stele-next-label">
-              <WorldIcon name="inspect" size={13} tone="teal" />
-              {locale === "ko" ? "다음 조각 단서" : "Clue to the next fragment"}
-            </span>
-            <p className="the-world-stele-next-text">{pickSteleText(nextUndiscovered.clue, locale)}</p>
-          </div>
-        ) : null}
-      </footer>
-    </section>
+      action={isComplete ? (
+        <>
+          <KitButton size="lg" tone={showCompleteTale ? "soft" : "pri"} onClick={() => setShowCompleteTale((prev) => !prev)}>
+            {showCompleteTale ? (ko ? "문양 보기" : "View glyphs") : ko ? "이야기 전체 읽기" : "Read the whole tale"}
+          </KitButton>
+          {showCompleteTale ? (
+            <KitButton size="lg" tone="pri" onClick={() => { onClose(); visitShard(records[STAR_RECORD] ?? 0); }}>{ko ? "뒷이야기로" : "The tale goes on"}</KitButton>
+          ) : null}
+        </>
+      ) : nextUndiscovered && !saving ? (
+        <KitButton size="lg" tone="pri" onClick={() => { onClose(); visitStele(nextUndiscovered); }}>{ko ? "다음 비석으로" : "Go to the next stele"}</KitButton>
+      ) : null}>
+      {STELE_CHAPTERS.map((item) => {
+        const unlocked = isSteleDiscovered(records, item.slug);
+        if (showCompleteTale) {
+          return <p key={item.slug} className="twk-acts-pad"><b className="twk-acts-verse">{pickSteleText(item.title, locale)}</b>{pickSteleText(item.verse, locale)}</p>;
+        }
+        const selected = item.slug === selectedSlug;
+        return (
+          <PlayRow key={item.slug} art={<SteleRuneGlyph kind={item.glyph} size={20} />} on={selected} aria-pressed={selected}
+            name={unlocked ? pickSteleText(item.glyphName, locale) : ko ? `${item.index + 1}번째 문양` : `Glyph ${item.index + 1}`}
+            note={unlocked ? (isNewDiscovery && item.slug === activeSlug ? (ko ? "새로 찾음" : "New") : pickSteleText(item.locationLabel, locale)) : ko ? "아직 못 읽음" : "Not read"}
+            onPress={() => {
+              setSelectedSlug(item.slug);
+              if (unlocked) onReplayResonance?.(item.index);
+            }} />
+        );
+      })}
+    </PlayCard>
   );
 }

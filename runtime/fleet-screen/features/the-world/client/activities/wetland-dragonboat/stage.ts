@@ -273,7 +273,6 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
   let lastHit: boolean | undefined;
   let padDip = -1;
   let padDipAge = 9;
-  let banner: ActivityLocalizedText = copy.banner;
 
   const at = createCoursePoint();
   const m = new Matrix4();
@@ -644,8 +643,6 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
 
   const ride: WorldRideHandle = {
     id: RIDE_ID,
-    bannerLabel: copy.banner,
-    getBannerText: () => banner,
     step(input) {
       const state = race;
       if (!state) return null;
@@ -790,7 +787,6 @@ export function createDragonboatStage(host: WorldActivityEngineContext): WorldAc
       finishDelay = -1;
       layOutCourse(race);
       raceGroup.visible = true;
-      banner = copy.banner;
       if (seated || host.startRide(ride)) return true;
       releaseCrew();
       clearRace();

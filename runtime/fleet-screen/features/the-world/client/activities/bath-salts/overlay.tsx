@@ -1,7 +1,8 @@
 import { memo, useEffect, useState } from "react";
-import { WorldIcon } from "../../surfaces/world-icons.js";
+
+import { PlayCard, PlayRow } from "../../surfaces/acts/play-card.js";
+import { KitButton, KitSeg } from "../../surfaces/kit/world-kit.js";
 import {
-  BATH_POOL_SPOTS,
   BATH_SALTS,
   mixBathSaltColors,
   pickBathSaltText,
@@ -11,7 +12,6 @@ import {
   getActiveBathPoolSnapshot,
   type ActiveBathPoolSnapshot,
 } from "./stage.js";
-import "./bath-salts.css";
 
 export interface BathSaltsOverlayViewProps {
   readonly locale: string | undefined;
@@ -24,10 +24,10 @@ export interface BathSaltsOverlayViewProps {
   readonly onClose: () => void;
 }
 
-function SaltSwatchSvg({ colorCss }: { readonly colorCss: string }) {
+function Swatch({ color }: { readonly color: string }) {
   return (
-    <svg className="the-world-bathsalt-swatch" viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
-      <circle cx="14" cy="14" r="11" fill={colorCss} />
+    <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+      <circle cx="14" cy="14" r="11" fill={color} />
       <circle cx="10.5" cy="10.5" r="3.4" fill="#ffffff" fillOpacity="0.42" />
     </svg>
   );
@@ -45,7 +45,7 @@ export const BathSaltsOverlayView = memo(function BathSaltsOverlayView({
 }: BathSaltsOverlayViewProps) {
   const isEn = locale === "en";
   const [mixMode, setMixMode] = useState(false);
-  const [selectedPair, setSelectedPair] = useState<readonly BathSaltSlug[]>([]);
+  const [picked, setPicked] = useState<readonly BathSaltSlug[]>(() => BATH_SALTS.filter((salt) => getItemCount(salt.itemId) > 0).slice(0, 1).map((salt) => salt.slug));
   const [poolSnapshot, setPoolSnapshot] = useState<ActiveBathPoolSnapshot | null>(() =>
     getActiveBathPoolSnapshot(poolIndex),
   );
@@ -60,214 +60,48 @@ export const BathSaltsOverlayView = memo(function BathSaltsOverlayView({
     };
   }, [poolIndex]);
 
-  const poolSpot = BATH_POOL_SPOTS[poolIndex] ?? BATH_POOL_SPOTS[0]!;
-  const poolName = pickBathSaltText(poolSpot.poolName, locale);
-  const mixPreview = selectedPair.length === 2 ? mixBathSaltColors(selectedPair) : null;
+  const need = mixMode ? 2 : 1;
+  const ready = picked.length === need && picked.every((slug) => BATH_SALTS.some((salt) => salt.slug === slug && getItemCount(salt.itemId) > 0));
+  const preview = ready && mixMode ? mixBathSaltColors(picked) : null;
+  const blends = !mixMode && poolSnapshot !== null && poolSnapshot.mixed.slugs[0] !== picked[0];
 
-  const toggleMixChoice = (slug: BathSaltSlug) => {
-    setSelectedPair((prev) => {
-      if (prev.includes(slug)) return prev.filter((item) => item !== slug);
-      if (prev.length >= 2) return [prev[1]!, slug];
-      return [...prev, slug];
-    });
-  };
+  const pick = (slug: BathSaltSlug) => setPicked((prev) => {
+    if (!mixMode) return [slug];
+    if (prev.includes(slug)) return prev.filter((item) => item !== slug);
+    return [...prev.slice(-1), slug];
+  });
+
+  let line = isEn ? "Salts tint the water and steam for a while." : "넣으면 물빛과 김이 잠시 바뀝니다.";
+  if (poolSnapshot) {
+    const name = pickBathSaltText(poolSnapshot.mixed.label, locale);
+    const left = Math.ceil(poolSnapshot.remainingSec);
+    line = isEn ? `${name}, ${left}s left. Another salt blends in.` : `${name}, ${left}초 남았어요. 하나 더 넣으면 색이 섞여요.`;
+  } else if (mixMode && picked.length < 2) {
+    line = picked.length === 1 ? (isEn ? "Choose one more." : "하나 더 골라 주세요.") : isEn ? "Choose two." : "두 가지를 골라 주세요.";
+  }
 
   return (
-    <div
-      className="the-world-bathsalt-backdrop"
-      role="dialog"
-      aria-label={isEn ? "Onsen Bath Salts" : "온천 입욕제"}
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        className="the-world-bathsalt-sheet"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <div className="the-world-bathsalt-header">
-          <div className="the-world-bathsalt-title-group">
-            <span className="the-world-bathsalt-kicker">
-              <WorldIcon name="sparkle" size={14} tone="plum" />
-              <span>{poolName}</span>
-            </span>
-            <h2 className="the-world-bathsalt-title">
-              {isEn ? "Onsen Bath Salts" : "온천 입욕제 선반"}
-            </h2>
-          </div>
-          <button
-            type="button"
-            className="the-world-bathsalt-close"
-            aria-label={isEn ? "Close" : "닫기"}
-            onClick={onClose}
-          >
-            <WorldIcon name="close" size={14} />
-          </button>
-        </div>
-
-        <div className="the-world-bathsalt-status">
-          {poolSnapshot ? (
-            <>
-              <SaltSwatchSvg colorCss={poolSnapshot.mixed.swatchCss} />
-              <div className="the-world-bathsalt-status-copy">
-                <strong>{pickBathSaltText(poolSnapshot.mixed.label, locale)}</strong>
-                <span>
-                  {isEn
-                    ? `${Math.ceil(poolSnapshot.remainingSec)}s left — add another salt to blend colors`
-                    : `${Math.ceil(poolSnapshot.remainingSec)}초 동안 물빛·김 유지 · 다른 입욕제를 넣으면 색이 섞여요`}
-                </span>
-              </div>
-            </>
-          ) : (
-            <div className="the-world-bathsalt-status-copy">
-              <strong>{isEn ? "Natural Turquoise Spring" : "맑은 기본 온천수"}</strong>
-              <span>
-                {isEn
-                  ? "Toss in a bath salt to tint the water and steam, or mix two colors together."
-                  : "입욕제를 넣으면 물빛과 김이 잠시 바뀌었다가 서서히 돌아와요."}
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="the-world-bathsalt-toolbar">
-          <div className="the-world-bathsalt-mode-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={!mixMode}
-              className={`the-world-bathsalt-tab${!mixMode ? " is-active" : ""}`}
-              onClick={() => {
-                setMixMode(false);
-                setSelectedPair([]);
-              }}
-            >
-              {isEn ? "Single Pour" : "하나씩 넣기"}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mixMode}
-              className={`the-world-bathsalt-tab${mixMode ? " is-active" : ""}`}
-              onClick={() => setMixMode(true)}
-            >
-              {isEn ? "Mix 2 Colors" : "두 색 섞기"}
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className="the-world-bathsalt-refill-btn"
-            disabled={busy}
-            onClick={onGatherAssortment}
-          >
-            <WorldIcon name="gift" size={13} tone="amber" />
-            <span>{isEn ? "Take 1 of each" : "선반에서 모듬 챙기기"}</span>
-          </button>
-        </div>
-
-        <div className="the-world-bathsalt-list">
-          {BATH_SALTS.map((salt) => {
-            const count = getItemCount(salt.itemId);
-            const isPicked = selectedPair.includes(salt.slug);
-            return (
-              <div
-                key={salt.slug}
-                className={`the-world-bathsalt-row${isPicked ? " is-selected" : ""}`}
-              >
-                <SaltSwatchSvg colorCss={salt.swatchCss} />
-                <div className="the-world-bathsalt-row-info">
-                  <div className="the-world-bathsalt-row-head">
-                    <span className="the-world-bathsalt-row-name">
-                      {pickBathSaltText(salt.name, locale)}
-                    </span>
-                    <span className="the-world-bathsalt-count">
-                      {isEn ? `×${count}` : `보유 ${count}개`}
-                    </span>
-                  </div>
-                  <span className="the-world-bathsalt-row-note">
-                    {pickBathSaltText(salt.scentNote, locale)}
-                  </span>
-                </div>
-
-                <div className="the-world-bathsalt-row-actions">
-                  {count <= 0 ? (
-                    <button
-                      type="button"
-                      className="the-world-bathsalt-btn"
-                      disabled={busy}
-                      onClick={() => onGatherOne(salt.slug)}
-                    >
-                      {isEn ? "Take +2" : "챙기기 +2"}
-                    </button>
-                  ) : mixMode ? (
-                    <button
-                      type="button"
-                      className={`the-world-bathsalt-btn${isPicked ? " is-primary" : ""}`}
-                      disabled={busy}
-                      onClick={() => toggleMixChoice(salt.slug)}
-                    >
-                      {isPicked
-                        ? isEn
-                          ? "Selected"
-                          : "선택됨"
-                        : isEn
-                          ? "Pick"
-                          : "고르기"}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="the-world-bathsalt-btn is-primary"
-                      disabled={busy}
-                      onClick={() => onPour(poolIndex, [salt.slug])}
-                    >
-                      {poolSnapshot && poolSnapshot.mixed.slugs[0] !== salt.slug
-                        ? isEn
-                          ? "Mix in"
-                          : "색 섞어 넣기"
-                        : isEn
-                          ? "Pour in"
-                          : "탕에 넣기"}
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {mixMode ? (
-          <div className="the-world-bathsalt-mix-bar">
-            {mixPreview ? (
-              <>
-                <SaltSwatchSvg colorCss={mixPreview.swatchCss} />
-                <span className="the-world-bathsalt-mix-label">
-                  {pickBathSaltText(mixPreview.label, locale)}
-                </span>
-                <button
-                  type="button"
-                  className="the-world-bathsalt-btn is-primary"
-                  disabled={busy}
-                  onClick={() => {
-                    onPour(poolIndex, selectedPair);
-                    setSelectedPair([]);
-                  }}
-                >
-                  {isEn ? "Pour mixed bath" : "섞어서 넣기"}
-                </button>
-              </>
-            ) : (
-              <span className="the-world-bathsalt-mix-hint">
-                {isEn
-                  ? `Select ${2 - selectedPair.length} more salt(s) to blend colors.`
-                  : `서로 다른 입욕제 ${2 - selectedPair.length}가지를 더 골라 주세요.`}
-              </span>
-            )}
-          </div>
-        ) : null}
+    <PlayCard locale={isEn ? "en" : "ko"} icon="sparkle" name={isEn ? "Onsen bath salts" : "온천 입욕제"} line={line} onClose={onClose} pressOutside
+      action={(
+        <KitButton size="lg" tone="pri" disabled={busy || !ready} onClick={() => onPour(poolIndex, picked)}>
+          {mixMode || blends ? (isEn ? "Blend into the bath" : "섞어서 넣기") : isEn ? "Pour into the bath" : "탕에 넣기"}
+        </KitButton>
+      )}>
+      <KitSeg value={mixMode ? "mix" : "one"} label={isEn ? "How many" : "넣는 방법"} onChange={(value) => { setMixMode(value === "mix"); setPicked((prev) => prev.slice(0, 1)); }}
+        options={[{ value: "one", label: isEn ? "Just one" : "하나만" }, { value: "mix", label: isEn ? "Blend two" : "두 색 섞기" }]} />
+      {BATH_SALTS.map((salt) => {
+        const count = getItemCount(salt.itemId);
+        return (
+          <PlayRow key={salt.slug} art={<Swatch color={salt.swatchCss} />} name={pickBathSaltText(salt.name, locale)} sub={pickBathSaltText(salt.scentNote, locale)}
+            note={count > 0 ? (isEn ? `${count} left` : `${count}개`) : null} on={picked.includes(salt.slug)} aria-pressed={picked.includes(salt.slug)}
+            onPress={count > 0 ? () => pick(salt.slug) : undefined}
+            end={count > 0 ? undefined : <KitButton size="sm" tone="soft" disabled={busy} onClick={() => onGatherOne(salt.slug)}>{isEn ? "Take 2" : "2개 챙기기"}</KitButton>} />
+        );
+      })}
+      {preview ? <p className="twk-acts-wrap"><Swatch color={preview.swatchCss} />{pickBathSaltText(preview.label, locale)}</p> : null}
+      <div className="twk-acts-wrap">
+        <KitButton size="sm" icon="gift" disabled={busy} onClick={onGatherAssortment}>{isEn ? "Take one of each" : "하나씩 모두 챙기기"}</KitButton>
       </div>
-    </div>
+    </PlayCard>
   );
 });

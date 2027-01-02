@@ -343,7 +343,7 @@ export const SNACK_RECIPES: readonly SnackSpec[] = [
       ko: "진주빛 설탕이 얇게 굳어 입안에서 반짝 녹는 과자.",
       en: "Translucent coastal sugar drops that melt with a pearly crunch.",
     },
-    hint: { ko: "진주 대합 · 바다 유리조각 · 유리병 쪽지 중 하나로 굽기", en: "Roast with Pearl Clam, Sea Glass, or Message Bottle" },
+    hint: { ko: "진주 대합, 바다 유리조각, 유리병 쪽지 중 하나로 굽기", en: "Roast with Pearl Clam, Sea Glass, or Message Bottle" },
   },
   {
     id: "snack:kelp_crisp",

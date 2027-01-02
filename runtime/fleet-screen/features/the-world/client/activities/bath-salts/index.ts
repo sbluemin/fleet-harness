@@ -36,9 +36,9 @@ const BATH_SALT_SEAT_ACTIONS: readonly WorldActivitySeatAction[] = [
   {
     id: "bath-salt-onsen-pour",
     seatKinds: ["onsen"],
-    label: { ko: "입욕제 넣기", en: "Add Bath Salt" },
+    label: { ko: "입욕제 고르기", en: "Choose bath salts" },
     icon: "sparkle",
-    tone: "plum",
+    primary: true,
     onTrigger(seat, ctx) {
       const poolIndex = findNearestSpringsPoolIndex(seat.x, seat.z, REGION_PLACEMENTS.springs);
       ctx.playSfx("select");

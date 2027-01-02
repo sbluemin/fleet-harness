@@ -356,7 +356,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   // 좁은 창에서는 위쪽 막대가 두 줄로 접힌다. 그 아래에서 시작해야 구역 이름이 가리지 않는다.
   useLayoutEffect(() => {
     const card = cardRef.current;
-    const hud = card?.closest(".the-world-root")?.querySelector<HTMLElement>(".the-world-hud-cluster");
+    const hud = card?.closest(".the-world-root")?.querySelector<HTMLElement>(".twk-hud-bar");
     if (!card || !hud || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       const parent = card.offsetParent;

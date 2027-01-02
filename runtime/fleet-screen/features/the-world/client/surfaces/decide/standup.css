@@ -55,7 +55,7 @@
 .twk-stand-sum { display: flex; align-items: flex-start; gap: 20px; padding: 22px 20px 8px; }
 .twk-stand-sum dl { display: flex; gap: 28px; margin: 12px 0 0; }
 .twk-stand-sum dl > div { display: flex; flex-direction: column; }
-.twk-stand-sum dd { margin: 0; font-size: calc(28px * var(--font-ui-scale)); font-weight: var(--weight-bold); line-height: 1.1; letter-spacing: -0.03em; }
+.twk-stand-sum dd { margin: 0; font-size: 28px; font-weight: var(--weight-bold); line-height: 1.1; letter-spacing: -0.03em; }
 
 /* ── 작은 막대: 대화 서랍 오른쪽, 위쪽 가운데 ── */
 .twk-stand-mini {

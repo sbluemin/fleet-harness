@@ -526,7 +526,7 @@ describe("Console core design contract", () => {
     // 입력 셸의 위 칸(데스크톱 결정 칸·목표 동작 줄)은 캡슐과 한 몸이라 캡슐 자신의 면 하나만 쓴다 — 그 밖의 바탕이나 그라데이션을 깔지 않는다.
     const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
     const rules = (css: string) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(^[^{}\n@][^{}]*)\{([^}]*)\}/gm)].map(([, selector = "", body = ""]) => [selector.trim(), body] as const);
-    const rail = [read("../features/workbench/client/conversation/context-rail/context-rail.css"), read("../features/the-world/client/surfaces/world-drawer-console.css")].join("\n");
+    const rail = [read("../features/workbench/client/conversation/context-rail/context-rail.css"), read("../features/the-world/client/surfaces/world-talk.css")].join("\n");
     const railBoxes = rules(rail).filter(([selector]) => /\.context-rail-(?:overlay|stack|quota)\b(?![-\w])(?:\[[^\]]*\]|::?[\w-]+|\.[\w-]+)*\s*(?:,|$)/.test(selector));
     expect(railBoxes.length).toBeGreaterThan(0);
     for (const [selector, body] of railBoxes) expect(body, selector).not.toMatch(/(?:^|[;\s])background(?:-image)?\s*:\s*(?!none\b)/);
@@ -913,7 +913,9 @@ describe("Console core design contract", () => {
   // 미정의 var 참조는 조용히 무효화되어 의도와 다르게 상속되므로 정의 또는 명시된 런타임 주입이 필요하다.
   it("requires every referenced custom property to have a CSS definition or runtime injection", () => {
     const globallyDefined = new Set(
-      CSS_THEME_SOURCES.flatMap((theme) => [...customPropertyDefinitions(externalSource(theme))]),
+      // `world-kit.css`의 `--twk-*`는 더 월드의 모든 시트가 물려받는 한 벌이다.
+      [...CSS_THEME_SOURCES, new URL("../features/the-world/client/surfaces/kit/world-kit.css", import.meta.url)]
+        .flatMap((theme) => [...customPropertyDefinitions(externalSource(theme))]),
     );
     const violations: string[] = [];
     for (const file of listProductCssFiles()) {
