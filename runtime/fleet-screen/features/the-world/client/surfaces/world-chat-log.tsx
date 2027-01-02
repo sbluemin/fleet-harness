@@ -53,7 +53,7 @@ import {
 import { playSend, playWakeChime } from "../engine/world-audio.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 import { WorldInlineMarkdown } from "./world-inline-markdown.js";
-import { isExplicitMailboxReport, type WorldMailboxItem } from "./world-mailbox.js";
+import { isExplicitMailboxReport, type WorldMailboxItem } from "./world-mailbox-items.js";
 
 type ChatFilterKey =
   | "commodoreSpeech"
