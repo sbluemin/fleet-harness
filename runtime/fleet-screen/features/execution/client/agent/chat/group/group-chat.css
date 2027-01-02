@@ -1514,3 +1514,13 @@ button.group-relay-row:active .group-relay-chip { background-image: linear-gradi
 :root[data-view-mode="mobile"] .group-relay-pill-party { flex: 0 1 auto; gap: 10px; min-height: 36px; overflow: hidden; color: var(--m-text); font-size: var(--m-fs-secondary); font-weight: var(--weight-bold); line-height: 1.2; }
 :root[data-view-mode="mobile"] .group-relay-pill-party .group-chat-mark { flex: none; width: 36px; height: 36px; }
 :root[data-view-mode="mobile"] .group-relay-pill-party-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 얼굴과 이름이 그 사람과의 대화를 여는 단추인 대화(전체 채팅)만 이 단추를 세운다. 글자와 그림의 모양은 그대로다. */
+.group-chat-speaker-open {
+  display: inline-flex; align-items: center; min-width: 0; max-width: 100%; margin: 0; padding: 0; border: 0;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.group-chat-speaker-open.is-name:hover > *, .group-chat-speaker-open:hover .taskforce-recipient-name { text-decoration: underline; text-underline-offset: 2px; }
+.group-chat-speaker-open.is-mark { border-radius: 50%; }
+.group-chat-speaker-open:focus-visible { box-shadow: var(--focus-face); border-radius: var(--radius-pill); outline: none; }
+@media (forced-colors: active) { .group-chat-speaker-open:focus-visible { outline: 2px solid Highlight; } }

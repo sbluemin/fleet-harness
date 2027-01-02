@@ -1908,19 +1908,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     villageDragCleanupRef.current = null;
   }, []);
 
-  const fetchedCommodoreTranscriptsRef = useRef<Set<string>>(new Set());
-
-  // 월드에 표시되는 사령관 기록을 마운트당 1회만 미리 불러온다.
-  // 활성 Objective 타임라인은 WorldChatLog의 useWorldChatFeed(useGroupTimelines)가 마운트 수명 동안만 구독한다.
-  useEffect(() => {
-    for (const actor of snapshot.actors) {
-      if (actor.role === "commodore" && actor.commodoreId && !fetchedCommodoreTranscriptsRef.current.has(actor.commodoreId)) {
-        fetchedCommodoreTranscriptsRef.current.add(actor.commodoreId);
-        deps.ensureCommodoreTranscript(actor.commodoreId);
-      }
-    }
-  }, [deps, snapshot.actors]);
-
   // 활성 태스크포스가 있을 때 원탁 파빌리온 ↔ 참여 사령관 마을 사이에 별빛 합동 아크를 띄운다.
   useEffect(() => {
     if (store.lifecycle !== "open" || taskforces.length === 0 || snapshot.villages.length === 0) {

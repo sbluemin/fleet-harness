@@ -62,6 +62,16 @@ export interface AgentConversationProps {
   readonly inheritAccent?: boolean;
   /** Only the conversation owner can identify the ledger. A speaker may belong to many rooms. */
   readonly presence?: { readonly scope: PresenceConversationScope; readonly conversationId: string };
+  /**
+   * Where this conversation keeps its reading position. Give it to a conversation that mixes many owners, so that it does not
+   * overwrite the position of the first speaker's own conversation. Omitted, the position follows the conversation's owner.
+   */
+  readonly readingPlace?: string;
+  /** Makes each speaker's mark and name a button. `label` is its accessible name. Omitted, they stay plain. */
+  readonly openSpeaker?: {
+    readonly label: (speaker: ConversationSpeaker) => string;
+    readonly open: (speaker: ConversationSpeaker, entryId: string) => void;
+  } | undefined;
   readonly entries: readonly AgentConversationEntry[];
   /** Who takes part and what they are doing now — the latest bubble mark of each speaker shows that face. */
   readonly participants: readonly ConversationParticipant[];
@@ -156,11 +166,12 @@ export interface AgentConversationProps {
   readonly references?: AgentChatReferenceHost;
   /**
    * Send a clicked answer as the person's message. One trusted click,
-   * one send, leaving the composer's draft untouched. Omit it on read-only conversations.
+   * one send, leaving the composer's draft untouched. Omit it on read-only conversations. `speaker` is who offered the answer;
+   * a conversation with one agent may ignore it.
    */
-  readonly onOpenUISend?: (text: string) => void;
+  readonly onOpenUISend?: (text: string, speaker: ConversationSpeaker) => void;
   /** Fill the surface composer with the clicked OpenUI draft text without sending. Omit on read-only records. */
-  readonly onOpenUIDraft?: (text: string) => void;
+  readonly onOpenUIDraft?: (text: string, speaker: ConversationSpeaker) => void;
   /** Plugin-owned objective/mission navigation. Without it those targets are inert. HTTPS uses the host's normal link chooser. */
   readonly openUIOpen?: OpenUIOpenPort;
 }

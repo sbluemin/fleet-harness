@@ -144,7 +144,34 @@ export interface SlashCommandOverrides {
   };
 }
 
+/** 여러 상대 가운데 골라 말하는 화면(전체 채팅)이 `@` 목록에 세우는 사람들. 고른 사람이 곧 받는 이다. */
+export interface ComposerAudienceSection {
+  readonly id: string;
+  readonly title: string;
+  readonly people: readonly {
+    readonly ref: CommodoreReference;
+    readonly note?: string | undefined;
+    readonly aliases?: readonly string[] | undefined;
+    readonly icon: ReactNode;
+  }[];
+}
+
+/** `/`로 부르는 그 화면만의 명령(더 월드의 이동, 시간 바꾸기). 뒤에 더 적을 것이 있으면 글자만 넣고, 없으면 바로 한다. */
+export interface ComposerCommand {
+  readonly id: string;
+  readonly label: string;
+  readonly desc: string;
+  readonly aliases?: readonly string[] | undefined;
+  readonly icon?: ReactNode;
+  readonly takesArgument?: boolean | undefined;
+  readonly run: () => void;
+}
+
 export interface CommodoreReferenceInputProps {
+  /** 주면 `@` 목록이 이 사람들로만 선다. 파일, 플러그인, 목표는 나오지 않는다. */
+  readonly audience?: readonly ComposerAudienceSection[] | undefined;
+  /** 주면 `/` 목록이 이 명령으로만 선다. */
+  readonly commands?: { readonly title: string; readonly items: readonly ComposerCommand[] } | undefined;
   /** 목표 대화에서 자동으로 붙이는 참조. 편집기 밖에서 한 자리를 차지한다. */
   readonly threadObjectiveId?: string;
   readonly onFocus?: () => void;
@@ -248,6 +275,7 @@ function boundedReferenceValue(
   threadObjectiveId: string | undefined,
   taskforceMembers: readonly string[] | null,
   isAdmiral: boolean,
+  audience = false,
 ): CommodoreReferenceValue {
   const seen = new Set<string>();
   if (threadObjectiveId) seen.add("objective:" + threadObjectiveId);
@@ -263,10 +291,10 @@ function boundedReferenceValue(
     const ref = fromInlineRef(node.ref);
     if (!ref) continue;
     if (isAdmiral ? ref.kind === undefined : ref.kind === "operation") continue;
-    if (taskforceMembers && ref.kind !== "plugin" && !(ref.kind === "commodore" && taskforceMembers.includes(ref.id))) continue;
+    if (audience ? ref.kind !== "commodore" && ref.kind !== "peerObjective" : taskforceMembers && ref.kind !== "plugin" && !(ref.kind === "commodore" && taskforceMembers.includes(ref.id))) continue;
     const key = referenceKey(ref);
     const entity = isEntityReference(ref);
-    if (seen.has(key) || total >= MAX_COMMODORE_REFERENCES || (entity && entities >= MAX_COMMODORE_ENTITY_REFERENCES)) {
+    if (seen.has(key) || total >= MAX_COMMODORE_REFERENCES || (entity && !audience && entities >= MAX_COMMODORE_ENTITY_REFERENCES)) {
       continue;
     }
     seen.add(key);
@@ -316,6 +344,8 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
     slashOverrides,
     threadObjectiveId,
     allowedCommodoreIds,
+    audience,
+    commands,
     onAttachImage,
     onAttachQuote,
     onPickSlashClear,
@@ -344,8 +374,8 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   );
 
   const handleNodesChange = useCallback((nodes: readonly ComposerEditorNode[]) => {
-    onChange(boundedReferenceValue(nodes, threadObjectiveId, isTaskforce ? allowedCommodoreIds ?? [] : null, isAdmiral));
-  }, [onChange, threadObjectiveId, isTaskforce, allowedCommodoreIds, isAdmiral]);
+    onChange(boundedReferenceValue(nodes, threadObjectiveId, isTaskforce ? allowedCommodoreIds ?? [] : null, isAdmiral, audience !== undefined));
+  }, [onChange, threadObjectiveId, isTaskforce, allowedCommodoreIds, isAdmiral, audience !== undefined]); // eslint-disable-line react-hooks/exhaustive-deps -- 명단이 바뀌어도 거르는 규칙은 같다.
 
   const handleTriggerChange = useCallback((next: ComposerDeckTrigger | null) => {
     if (!next) {
@@ -431,6 +461,8 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
   }, [deckOpen]);
 
   const renderRefIcon = useCallback((refItem: ComposerInlineRef): ReactNode | undefined => {
+    const person = audience?.flatMap(({ people }) => people).find(({ ref }) => ref.id === refItem.id);
+    if (person) return person.icon;
     if (refItem.kind === "commodore") {
       return <CommodoreAvatar commodoreId={refItem.id} state="idle" size={16} label="" decorative />;
     }
@@ -447,7 +479,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
       return <PluginRefMark pluginId={refItem.id} fallbackUrl={refItem.iconUrl} />;
     }
     return undefined;
-  }, [theaterId]);
+  }, [theaterId, audience]);
 
   return (
     <>
@@ -508,6 +540,8 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
             isTaskforce={isTaskforce}
             slashOverrides={slashOverrides}
             allowedCommodoreIds={allowedCommodoreIds}
+            audience={audience}
+            commands={commands}
             operations={props.operations}
             farCrew={props.farCrew}
             onAttachImage={onAttachImage}
@@ -540,6 +574,8 @@ function CommodoreReferenceDeck({
   isTaskforce,
   slashOverrides,
   allowedCommodoreIds,
+  audience,
+  commands,
   operations,
   farCrew,
   onAttachImage,
@@ -564,6 +600,8 @@ function CommodoreReferenceDeck({
   readonly isTaskforce: boolean;
   readonly slashOverrides?: SlashCommandOverrides | undefined;
   readonly allowedCommodoreIds?: readonly string[] | undefined;
+  readonly audience?: CommodoreReferenceInputProps["audience"];
+  readonly commands?: CommodoreReferenceInputProps["commands"];
   readonly operations?: OperationMentionSource | undefined;
   readonly farCrew?: CommodoreReferenceInputProps["farCrew"];
   readonly onAttachImage?: (() => void) | undefined;
@@ -631,7 +669,7 @@ function CommodoreReferenceDeck({
   }, [value.references, threadObjectiveId]);
   const totalFull = takenKeys.size >= MAX_COMMODORE_REFERENCES;
   const entityCount = value.references.filter(isEntityReference).length + (threadObjectiveId ? 1 : 0);
-  const entityFull = entityCount >= MAX_COMMODORE_ENTITY_REFERENCES;
+  const entityFull = !audience && entityCount >= MAX_COMMODORE_ENTITY_REFERENCES;
 
   const pickInlineRef = useCallback((inlineRef: ComposerInlineRef) => {
     const asCommRef = fromInlineRef(inlineRef);
@@ -646,6 +684,20 @@ function CommodoreReferenceDeck({
   // ── `@` 섹션: 추가 · 작전(제독) · 태스크포스 및 사령관(제독) · 열린 탭 · 플러그인 · 사령관과 지휘관(제독 외) (빈 섹션 자동 숨김) ────
   const atSections = useMemo((): readonly UnifiedDeckSection[] => {
     if (!atOpen) return [];
+    if (audience) return audience.map(({ id, title, people }) => ({
+      id, title,
+      items: people.map(({ ref, note, aliases, icon }) => {
+        const key = referenceKey(ref);
+        const isTaken = takenKeys.has(key);
+        return {
+          id: key, label: ref.title, icon, disabled: isTaken || totalFull,
+          ...(note ? { desc: note } : {}), ...(aliases ? { searchText: aliases.join(" ") } : {}),
+          ariaLabel: [ref.title, note, isTaken ? t("commodore.reference.taken") : ""].filter(Boolean).join(", "),
+          meta: isTaken ? <span className="objectives-commodore-ref-taken"><MenuCheckGlyph /> {t("commodore.reference.taken")}</span> : undefined,
+          onSelect: () => pickInlineRef(toInlineRef(ref)),
+        };
+      }),
+    }));
     const sections: UnifiedDeckSection[] = [];
 
     // 1. 추가(이미지 첨부 · 인용[사령관만])
@@ -861,6 +913,7 @@ function CommodoreReferenceDeck({
     return sections;
   }, [
     atOpen,
+    audience,
     tools,
     onAttachImage,
     onAttachQuote,
@@ -892,6 +945,20 @@ function CommodoreReferenceDeck({
   // ── `/` 섹션: 명령(사령관 /clear) · 설정(실제 제어만, 하위 화살표 > 드릴다운) ──
   const slashSections = useMemo((): readonly UnifiedDeckSection[] => {
     if (!slashOpen) return [];
+    if (commands) return [{
+      id: "commands", title: commands.title,
+      items: commands.items.map((command) => ({
+        id: `cmd:${command.id}`, label: command.label, desc: command.desc,
+        searchText: [command.id, ...(command.aliases ?? [])].join(" "),
+        icon: command.icon ?? <ComposerRefIcon name="terminal" />,
+        onSelect: () => {
+          dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
+          editorRef.current?.replaceRange(trigger.start, trigger.end, command.takesArgument ? `/${command.id} ` : "");
+          setTrigger(null);
+          if (!command.takesArgument) command.run();
+        },
+      })),
+    }];
     const sections: UnifiedDeckSection[] = [];
 
     // 1. 명령 — 사령관·제독 `/clear` (태스크포스에는 절대 노출하지 않음!)
@@ -1085,6 +1152,7 @@ function CommodoreReferenceDeck({
     return sections;
   }, [
     slashOpen,
+    commands,
     threadObjectiveId,
     isAdmiral,
     isTaskforce,

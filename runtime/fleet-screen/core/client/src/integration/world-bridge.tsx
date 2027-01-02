@@ -1,6 +1,6 @@
 import { objectiveProgress } from "@fleet-console/protocol/features/objectives/shared/types";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
+import type { ConsoleLocale } from "@fleet-console/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useConsoleState } from "../hooks/use-store.js";
 import { getFleetLead, requestTo, useFleetLead } from "../runtime/fleet.js";
@@ -14,27 +14,19 @@ import {
 import { useWorldDirectAsks, WorldConversationFrame, WorldConversationMain } from "./world-conversation.js";
 import type { ObjectiveRecord } from "./types.js";
 
-import type { AdmiralTranscriptEntry } from "@fleet-console/protocol/features/admiral/shared/contracts";
-import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import type { IdentityTone } from "@fleet-console/protocol/features/commodore/shared/identity-tones";
 import { AdmiralConversationBody } from "../../../../features/admiral/client/admiral-conversation.js";
 import { AdmiralAskForm, admiralAskDraft, collectAdmiralAskItems } from "../../../../features/admiral/client/admiral-decision-dock.js";
-import { formatAdmiralAttentionReason, getAdmiralT } from "../../../../features/admiral/client/i18n.js";
-import { useAdmiralOpenUIPort } from "../../../../features/admiral/client/openui-ports.js";
 import {
   ADMIRAL_SURFACE_ID,
   acknowledgeAdmiral,
   focusAdmiralAsk,
   loadAdmiralState,
-  loadAdmiralTranscript,
   openAdmiralConversation,
   readAdmiralSnapshot,
   sendAdmiralMessage,
   useAdmiralSnapshot,
-  type AdmiralLiveStream,
 } from "../../../../features/admiral/client/admiral-state.js";
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
-import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { CliFailureCard } from "../../../../features/commodore/client/commodore-cli-status.js";
 import {
   COMMODORE_SURFACE_ID,
@@ -61,7 +53,6 @@ import { setCommodoreMapMode } from "../../../../features/commodore/client/commo
 import {
   askObjectiveTitle,
   commodoreLanguage,
-  commodoreLiveRevision,
   consolidateCommodoreMemory,
   loadCommodore,
   loadCommodores,
@@ -76,9 +67,7 @@ import {
   transcriptNeeded,
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
-import { formatCommodoreStepLabel } from "../../../../features/the-world/shared/commodore-status-projection.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
-import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
   readObjectivePanelState,
   subscribeObjectivePanel,
@@ -92,7 +81,7 @@ import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/op
 import { BrowserActivityLines } from "../../../../features/browser/client/browser-activity.js";
 import { browserHandoffsOf, subscribeBrowserHandoffsOf, useBrowserHandoffs } from "../../../../features/browser/client/browser-surface.js";
 import { useAllObjectiveUseRequests, type ObjectiveUseRequest } from "../../../../features/computer-use/client/computer-screen-share.js";
-import { OpenUINavigationContext, OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
+import { OpenUINavigationContext } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import { suspendTheWorld } from "../../../../features/the-world/client/world-store.js";
@@ -102,7 +91,7 @@ import { CommanderFlowConversation } from "../../../../features/execution/client
 import { DecisionCard, UseRequestGroupCard } from "../../../../features/execution/client/agent/chat/group/group-cards.js";
 import { fillGroupComposerDraft, GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
-import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
+import { demandGroupTimeline, useGroupClusters, useGroupTimeline } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { ApprovalBrowserHandoffCard, ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
 import { ApprovalDecisionCard } from "../../../../features/execution/client/approval/decision-card.js";
 import { usePersonDecisions } from "../../../../features/execution/client/approval/decisions.js";
@@ -116,7 +105,7 @@ import {
   subscribeApprovals,
 } from "../../../../features/execution/client/approval/store.js";
 import { getServerConsoleState, subscribeServerConsoleState } from "./store.js";
-import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
+import type { ConversationSpeaker } from "../../../../features/execution/shared/conversation/types.js";
 import { followupsJudgeable, isObjectiveStarted, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective, PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandReason } from "../../../../features/objectives/client/board-actions.js";
@@ -158,7 +147,6 @@ import {
   type WorldTheaterMetrics,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import {
-  WORLD_ADMIRAL_ACTOR_ID,
   WorldActorSpec,
   WorldAdmiralDelegatedAskSummary,
   WorldAdmiralDelegationBeamSignal,
@@ -191,6 +179,9 @@ import {
 } from "../../../../features/the-world/shared/world-types.js";
 import { worldTheaterId } from "../../../../features/the-world/shared/world-types.js";
 import { getWorldT } from "../../../../features/the-world/client/i18n/index.js";
+import { feedErrorWords } from "../../../../features/fleet-feed/client/feed-project.js";
+import { FeedOpenUIBoundary, hasOpenUI } from "../../../../features/fleet-feed/client/feed-openui.js";
+import { useFleetFeed } from "../../../../features/fleet-feed/client/feed-source.js";
 import {
   openTaskforce,
   requestTaskforceCreate,
@@ -229,426 +220,11 @@ import type { TheaterContribution } from "../../../../features/workbench/shared/
  * 목표(Objective) 그룹 타임라인·보드 패널을 더 월드 안에서 콘솔 이탈 없이 직접 소비할 수 있게 투영한다.
  */
 
-const MAX_GLOBAL_FEED = 180;
-
 function activeLocale(): ConsoleLocale {
   const lang = commodoreLanguage();
   if (lang === "ko" || lang === "en") return lang;
   if (typeof document !== "undefined" && document.documentElement.lang.startsWith("en")) return "en";
   return "ko";
-}
-
-function projectCommodoreEntries(
-  actor: WorldActorSpec,
-  entries: readonly CommodoreTranscriptEntry[],
-  live: readonly CommodoreLiveEvent[],
-  locale: ConsoleLocale,
-): readonly WorldChatFeedEntry[] {
-  const t = getCommodoreT(locale);
-  const wt = getWorldT(locale);
-  const isEn = locale === "en";
-  const out: WorldChatFeedEntry[] = [];
-  const baseActor = {
-    actorId: actor.id,
-    actorName: actor.name,
-    actorRole: actor.role,
-    actorTone: actor.tone,
-  } as const;
-
-  const openUIOrigin = actor.commodoreId ? { kind: "commodore" as const, id: actor.commodoreId } : undefined;
-
-  for (const entry of entries) {
-    switch (entry.kind) {
-      case "wake": {
-        const reasons = entry.reasons.map((r) => reasonWord(t, r)).filter(Boolean).join(" · ");
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "system",
-          kind: "system-wake",
-          ...baseActor,
-          badge: isEn ? "Watcher Wake" : "감시자 깨우기",
-          text: reasons || (isEn ? "Autonomous turn started" : "자율 턴 시작"),
-        });
-        break;
-      }
-      case "message": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "player",
-          ...baseActor,
-          targetName: actor.name,
-          text: entry.text,
-        });
-        break;
-      }
-      case "text": {
-        const trimmed = entry.text.trim();
-        if (!trimmed) break;
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "speech",
-          openUIOrigin,
-          ...baseActor,
-          text: trimmed,
-        });
-        break;
-      }
-      case "sent": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "peer",
-          ...baseActor,
-          targetName: entry.to.alias,
-          badge: isEn ? "Commodore Relay" : "사령관 연락",
-          text: entry.text,
-          failed: !entry.ok,
-          ...(entry.error ? { detail: errorWord(t, entry.error) } : {}),
-        });
-        break;
-      }
-      case "received": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "peer",
-          ...baseActor,
-          actorName: entry.from.alias,
-          targetName: actor.name,
-          badge: isEn ? "Incoming Relay" : "수신 전언",
-          text: entry.text,
-        });
-        break;
-      }
-      case "tool": {
-        const actionLabel = entry.action ? actionWord(t, entry.action) : entry.name;
-        const targetLabel = entry.title ?? entry.alias ?? entry.summary ?? "";
-        const isPlanLike = entry.action === "plan" || entry.action === "commence";
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: isPlanLike ? "system" : "action",
-          kind: isPlanLike ? "system-wake" : "action",
-          ...baseActor,
-          badge: actionLabel,
-          text: targetLabel || actionLabel,
-          failed: entry.ok === false,
-          ...(entry.error ? { detail: errorWord(t, entry.error) } : {}),
-        });
-        break;
-      }
-      case "ask": {
-        const firstQ = entry.questions[0]?.text ?? "";
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "ask",
-          ...baseActor,
-          badge: wt("theWorld.state.decision"),
-          text: firstQ ? `${entry.reason} — ${firstQ}` : entry.reason,
-          askId: entry.askId,
-        });
-        break;
-      }
-      case "ask-answered": {
-        const summary = entry.answers
-          .map((a) => [...a.selected, a.text.trim()].filter(Boolean).join(" · "))
-          .filter(Boolean)
-          .join(" / ");
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "player",
-          ...baseActor,
-          targetName: actor.name,
-          badge: isEn ? "Answer Sent" : "질문 답변",
-          text: summary || (isEn ? "Answered" : "답변 완료"),
-        });
-        break;
-      }
-      case "result": {
-        if (entry.outcome === "error") {
-          out.push({
-            id: `${actor.id}:seq:${entry.seq}`,
-            at: entry.at,
-            channel: "system",
-            kind: "system-error",
-            ...baseActor,
-            badge: isEn ? "Turn Error" : "턴 오류",
-            text: failureWord(t, entry.error, entry.detail),
-            failed: true,
-          });
-        }
-        break;
-      }
-      case "session":
-      case "compacted": {
-        // 더 월드에서는 턴 원장·비용·세션 생명주기·문맥 압축 같은 내부 원장 기록을 노출하지 않는다.
-        break;
-      }
-      case "error": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "system",
-          kind: "system-error",
-          ...baseActor,
-          badge: isEn ? "System Error" : "시스템 오류",
-          text: failureWord(t, entry.code, entry.detail),
-          failed: true,
-        });
-        break;
-      }
-      case "skipped": {
-        out.push({
-          id: `${actor.id}:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "system",
-          kind: "system-error",
-          ...baseActor,
-          badge: isEn ? "Delivery Deferred" : "전달 보류",
-          text: failureWord(t, entry.code, entry.detail),
-          failed: true,
-        });
-        break;
-      }
-      default:
-        break;
-    }
-  }
-
-  const lastAt = entries.at(-1)?.at ?? Date.now();
-  live.forEach((ev, idx) => {
-    if (ev.kind === "text-delta") {
-      const trimmed = ev.text.trim();
-      if (!trimmed) return;
-      out.push({
-        id: `${actor.id}:live:text:${idx}`,
-        at: lastAt + 1 + idx,
-        channel: "chat",
-        kind: "speech",
-        openUIOrigin,
-        ...baseActor,
-        text: trimmed,
-        streaming: true,
-      });
-    } else if (ev.kind === "tool-start") {
-      out.push({
-        id: `${actor.id}:live:tool:${idx}`,
-        at: lastAt + 1 + idx,
-        channel: "action",
-        kind: "action",
-        ...baseActor,
-        badge: formatCommodoreStepLabel(null, locale),
-        text: ev.name,
-        streaming: true,
-      });
-    }
-  });
-
-  return out;
-}
-
-function readLocalized(value: LocalizedText, locale: ConsoleLocale): string {
-  return typeof value === "function" ? value(locale) : value;
-}
-
-function resolveGroupActorName(
-  speaker: { readonly kind?: string | undefined; readonly name?: string | undefined } | undefined,
-  matched: WorldActorSpec,
-): string {
-  const raw = speaker?.name?.trim() ?? "";
-  if (speaker?.kind === "commander" && matched.role === "commander" && matched.name.trim()) {
-    return matched.name;
-  }
-  if (!raw || ((raw === "지휘관" || raw === "Commander") && matched.role === "commander" && matched.name.trim())) {
-    return matched.name;
-  }
-  return raw;
-}
-
-function projectGroupEntries(
-  rootActorsByObjectiveId: ReadonlyMap<string, WorldActorSpec>,
-  fallbackActor: WorldActorSpec,
-  entries: readonly GroupTimelineEntry[],
-  locale: ConsoleLocale,
-): readonly WorldChatFeedEntry[] {
-  const wt = getWorldT(locale);
-  const isEn = locale === "en";
-  const admiralName = wt("theWorld.chat.admiralSender");
-  const out: WorldChatFeedEntry[] = [];
-  let fallbackClock = Date.now() - entries.length * 1000;
-  for (const entry of entries) {
-    fallbackClock += 1000;
-    const at = entry.at ?? fallbackClock;
-    switch (entry.kind) {
-      case "message": {
-        const trimmed = entry.text.trim();
-        if (!trimmed) break;
-        const speakerObjId = entry.speaker.objectiveId ?? entry.objectiveId;
-        const matched = (speakerObjId ? rootActorsByObjectiveId.get(speakerObjId) : undefined) ?? fallbackActor;
-        const isHuman = entry.speaker.kind === "human";
-        const ownerCommodoreName = matched.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = matched.objectiveTitle ?? fallbackActor.objectiveTitle;
-        const recipientMatched = (entry.recipient?.objectiveId
-          ? rootActorsByObjectiveId.get(entry.recipient.objectiveId)
-          : undefined) ?? matched;
-        const targetName = isHuman
-          ? resolveGroupActorName(entry.recipient, recipientMatched)
-          : undefined;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "chat",
-          kind: isHuman ? "player" : "speech",
-          openUIOrigin: (entry.speaker.kind === "commander" || entry.speaker.kind === "commodore") && fallbackActor.rootObjectiveId
-            ? { kind: "objective", id: fallbackActor.rootObjectiveId } : undefined,
-          actorId: matched.id,
-          actorName: isHuman ? admiralName : resolveGroupActorName(entry.speaker, matched),
-          actorRole: matched.role,
-          actorTone: matched.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: matched.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          ...(targetName ? { targetName } : {}),
-          text: trimmed,
-          streaming: entry.streaming,
-        });
-        break;
-      }
-      case "delegation": {
-        const senderActor = (entry.sender.objectiveId ? rootActorsByObjectiveId.get(entry.sender.objectiveId) : undefined) ?? fallbackActor;
-        const recipientNames = entry.recipients.map((r) => r.name).filter(Boolean).join(", ");
-        const ownerCommodoreName = senderActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = senderActor.objectiveTitle ?? fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "action",
-          kind: "peer",
-          actorId: senderActor.id,
-          actorName: resolveGroupActorName(entry.sender, senderActor),
-          actorRole: senderActor.role,
-          actorTone: senderActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: senderActor.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          targetName: recipientNames || undefined,
-          badge: entry.received
-            ? (isEn ? "Report Received" : "보고 수신")
-            : (isEn ? "Mission Delegated" : "임무 전달"),
-          text: entry.text.trim() || entry.result,
-          failed: entry.ok === false,
-        });
-        break;
-      }
-      case "board-action": {
-        const speakerActor = (entry.speaker.objectiveId ? rootActorsByObjectiveId.get(entry.speaker.objectiveId) : undefined) ?? fallbackActor;
-        const actionText = readLocalized(entry.action, locale);
-        const targetText = entry.target?.label ? readLocalized(entry.target.label, locale) : "";
-        const ownerCommodoreName = speakerActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = speakerActor.objectiveTitle ?? fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "system",
-          kind: "system-wake",
-          actorId: speakerActor.id,
-          actorName: resolveGroupActorName(entry.speaker, speakerActor),
-          actorRole: speakerActor.role,
-          actorTone: speakerActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: speakerActor.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          badge: actionText,
-          text: [targetText, entry.text.trim()].filter(Boolean).join(" — ") || actionText,
-          failed: entry.status?.failed,
-        });
-        break;
-      }
-      case "plugin-notice": {
-        const recActor = (entry.recipient.objectiveId ? rootActorsByObjectiveId.get(entry.recipient.objectiveId) : undefined) ?? fallbackActor;
-        const ownerCommodoreName = recActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = recActor.objectiveTitle ?? fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "system",
-          kind: "system-wake",
-          actorId: recActor.id,
-          actorName: recActor.name,
-          actorRole: recActor.role,
-          actorTone: recActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: recActor.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          badge: isEn ? "Watcher Notice" : "감시자 알림",
-          text: entry.text.trim(),
-        });
-        break;
-      }
-      case "member-joined":
-      case "member-left": {
-        const memActor = (entry.speaker.objectiveId ? rootActorsByObjectiveId.get(entry.speaker.objectiveId) : undefined) ?? fallbackActor;
-        const ownerCommodoreName = memActor.ownerCommodoreName ?? fallbackActor.ownerCommodoreName;
-        const objectiveTitle = memActor.objectiveTitle ?? fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "system",
-          kind: "system-info",
-          actorId: memActor.id,
-          actorName: entry.speaker.name || memActor.name,
-          actorRole: "member",
-          actorTone: memActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: memActor.executionMode ?? fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          badge: entry.kind === "member-joined"
-            ? (isEn ? "Member Joined" : "구성원 합류")
-            : (isEn ? "Member Left" : "구성원 퇴장"),
-          text: entry.kind === "member-joined"
-            ? (isEn ? `${entry.speaker.name} joined the camp.` : `${entry.speaker.name} 구성원이 캠프에 합류했습니다.`)
-            : (isEn ? `${entry.speaker.name} completed the mission and departed.` : `${entry.speaker.name} 구성원이 임무를 마치고 자리를 비웠습니다.`),
-        });
-        break;
-      }
-      case "decision-answer": {
-        const text = entry.answers
-          .map((a) => `${a.question} → ${a.declined ? (isEn ? "Deferred" : "보류") : a.answer}`)
-          .join(" / ");
-        const ownerCommodoreName = fallbackActor.ownerCommodoreName;
-        const objectiveTitle = fallbackActor.objectiveTitle;
-        out.push({
-          id: `obj:${fallbackActor.rootObjectiveId ?? fallbackActor.id}:${entry.id}`,
-          at,
-          channel: "chat",
-          kind: "player",
-          actorId: fallbackActor.id,
-          actorName: admiralName,
-          actorRole: fallbackActor.role,
-          actorTone: fallbackActor.tone,
-          ...(ownerCommodoreName ? { ownerCommodoreName } : {}),
-          executionMode: fallbackActor.executionMode,
-          ...(objectiveTitle ? { objectiveTitle } : {}),
-          targetName: fallbackActor.name,
-          badge: isEn ? "Decision Reply" : "결정 응답",
-          text,
-        });
-        break;
-      }
-    }
-  }
-  return out;
 }
 
 /** 함대가 없는 단독 시험에서는 서버 없이 읽는다. */
@@ -799,412 +375,39 @@ export function ensureMachineMetrics(server: ServerStore | null, options?: { rea
   return bucket.inFlight;
 }
 
-const RAW_ERROR_CODE_RE = /^[a-z][a-z0-9_-]*$/;
+function subscribeFleetCommodoresLive(listener: () => void): () => void {
+  return subscribeEveryMachine((server) => subscribeCommodoreLive(listener, server), listener);
+}
 
-/**
- * 내부 오류 코드(`agent_signed_out`·`admiral_turn_failed`·#3713 위임 실패 코드 등)를
- * 콘솔·제독의 기존 안내 문구로 변환한다. 이미 읽을 수 있는 문장은 그대로 둔다.
- */
+/** 이미 읽을 수 있는 문장은 그대로 두고, 내부 오류 코드만 콘솔과 제독의 안내 문구로 옮긴다. */
 export function formatWorldErrorReason(
   code: string | null | undefined,
   detail?: string | null | undefined,
   localeOverride?: ConsoleLocale,
 ): string | null {
-  const locale = localeOverride ?? activeLocale();
-  const ct = getCommodoreT(locale);
-  const rawCode = code?.trim() || undefined;
-  const rawDetail = detail?.trim() || undefined;
-  if (!rawCode && !rawDetail) return null;
-
-  const translateSingle = (token: string): string | null => {
-    const admiralFormatted = formatAdmiralAttentionReason(token, locale);
-    if (admiralFormatted && admiralFormatted !== token) return admiralFormatted;
-    if (!RAW_ERROR_CODE_RE.test(token)) return token;
-    return null;
-  };
-
-  if (rawCode === "admiral_turn_failed" || rawCode === "turn_failed") {
-    if (rawDetail && rawDetail !== rawCode) {
-      const formattedDetail = translateSingle(rawDetail);
-      if (formattedDetail) return formattedDetail;
-    }
-    return formatAdmiralAttentionReason(rawCode, locale) ?? failureWord(ct, rawCode, rawDetail);
-  }
-
-  if (rawCode) {
-    const formattedCode = translateSingle(rawCode);
-    if (formattedCode) return formattedCode;
-  }
-  if (rawDetail) {
-    const formattedDetail = translateSingle(rawDetail);
-    if (formattedDetail) return formattedDetail;
-  }
-  return failureWord(ct, rawCode, rawDetail);
+  return feedErrorWords(code, detail, localeOverride ?? activeLocale());
 }
 
-function projectAdmiralEntries(
-  entries: readonly AdmiralTranscriptEntry[],
-  live: AdmiralLiveStream,
-  actorTone: IdentityTone,
-  locale: ConsoleLocale,
-): readonly WorldChatFeedEntry[] {
-  const wt = getWorldT(locale);
-  const at = getAdmiralT(locale);
-  const isEn = locale === "en";
-  const admiralLabel = wt("theWorld.admiral.chipLabel");
-  const baseActor = {
-    actorId: WORLD_ADMIRAL_ACTOR_ID,
-    actorName: admiralLabel,
-    actorRole: "commodore" as const,
-    actorTone,
-  };
-  const openUIOrigin = { kind: "admiral" as const, id: ADMIRAL_SURFACE_ID };
-  const out: WorldChatFeedEntry[] = [];
+/** 모두의 말. 머리 위 말풍선과 전체 채팅이 함께 불러도 한 번만 모은다(`features/fleet-feed/client/feed-source.ts`). */
+export const useWorldChatFeed = (): readonly WorldChatFeedEntry[] => useFleetFeed().entries;
 
-  for (const entry of entries) {
-    switch (entry.kind) {
-      case "message": {
-        const trimmed = referencePlainText(entry.text, entry.references?.map(({ id, title }) => ({ id, label: title }))).trim();
-        if (!trimmed) break;
-        out.push({
-          id: `admiral:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "player",
-          ...baseActor,
-          targetName: admiralLabel,
-          text: trimmed,
-        });
-        break;
-      }
-      case "text": {
-        if (entry.reportDelegationIds?.length) break;
-        const trimmed = entry.text.trim();
-        if (!trimmed) break;
-        out.push({
-          id: `admiral:seq:${entry.seq}`,
-          at: entry.at,
-          channel: "chat",
-          kind: "speech",
-          openUIOrigin,
-          ...baseActor,
-          text: trimmed,
-        });
-        break;
-      }
-      case "result": {
-        if (entry.outcome === "error") {
-          const text = formatWorldErrorReason(entry.error, entry.detail, locale)
-            ?? at("admiral.conversation.errorPrefix");
-          out.push({
-            id: `admiral:seq:${entry.seq}`,
-            at: entry.at,
-            channel: "chat",
-            kind: "system-error",
-            ...baseActor,
-            badge: isEn ? "Turn Error" : "턴 오류",
-            text,
-            failed: true,
-          });
-        } else if (entry.outcome === "cancelled") {
-          out.push({
-            id: `admiral:seq:${entry.seq}`,
-            at: entry.at,
-            channel: "chat",
-            kind: "system-info",
-            ...baseActor,
-            badge: isEn ? "Stopped" : "중지됨",
-            text: at("admiral.conversation.turnCancelled"),
-          });
-        }
-        break;
-      }
-      default:
-        break;
-    }
-  }
-
-  const liveText = !live.reportDelegationIds?.length && !live.planId ? live.text.trim() : "";
-  if (liveText) {
-    const lastAt = entries.at(-1)?.at ?? Date.now();
-    out.push({
-      id: "admiral:live:text",
-      at: Math.max(Date.now(), lastAt + 1),
-      channel: "chat",
-      kind: "speech",
-      openUIOrigin,
-      ...baseActor,
-      text: liveText,
-      streaming: true,
-    });
-  }
-
-  return out;
-}
-
-function subscribeFleetCommodoresLive(listener: () => void): () => void {
-  return subscribeEveryMachine((server) => subscribeCommodoreLive(listener, server), listener);
-}
-
-interface CommodoreFeedCacheEntry {
-  readonly actor: WorldActorSpec;
-  readonly entries: readonly CommodoreTranscriptEntry[];
-  readonly live: readonly CommodoreLiveEvent[];
-  readonly locale: ConsoleLocale;
-  readonly projected: readonly WorldChatFeedEntry[];
-}
-
-interface GroupFeedCacheEntry {
-  readonly commander: WorldActorSpec;
-  readonly entries: readonly GroupTimelineEntry[];
-  readonly locale: ConsoleLocale;
-  readonly projected: readonly WorldChatFeedEntry[];
-}
-
-interface AdmiralFeedCacheEntry {
-  readonly entries: readonly AdmiralTranscriptEntry[];
-  readonly live: AdmiralLiveStream;
-  readonly tone: IdentityTone;
-  readonly locale: ConsoleLocale;
-  readonly projected: readonly WorldChatFeedEntry[];
-}
-
-export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly WorldChatFeedEntry[] {
-  const lead = useFleetLead();
-  const commodoreRev = useSyncExternalStore(subscribeFleetCommodoresLive, commodoreLiveRevision, commodoreLiveRevision);
-  const admiralSnap = useAdmiralSnapshot();
-  const admiralEnabled = admiralSnap.installed;
-  const locale = activeLocale();
-
-  // 함대마다 한 번만 읽는다. 다시 이어진 뒤의 읽기는 제독 상점이 맡는다.
-  const askedTranscriptRef = useRef<ServerStore | null>(null);
-  useEffect(() => {
-    if (!admiralEnabled || admiralSnap.transcriptLoaded || askedTranscriptRef.current === lead) return;
-    askedTranscriptRef.current = lead;
-    void loadAdmiralTranscript();
-  }, [admiralEnabled, admiralSnap.transcriptLoaded, lead]);
-
-  const rootIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const actor of actors) {
-      if (actor.rootObjectiveId) ids.add(actor.rootObjectiveId);
-    }
-    return [...ids];
-  }, [actors]);
-
-  const groupTimelines = useGroupTimelines(rootIds);
-  const cachedFleetRef = useRef(lead);
-  const commodoreCacheRef = useRef<Map<string, CommodoreFeedCacheEntry>>(new Map());
-  const groupCacheRef = useRef<Map<string, GroupFeedCacheEntry>>(new Map());
-  const admiralCacheRef = useRef<AdmiralFeedCacheEntry | null>(null);
-  const lastFeedRef = useRef<{
-    readonly actors: readonly WorldActorSpec[];
-    readonly locale: ConsoleLocale;
-    readonly groupTimelines: typeof groupTimelines;
-    readonly admiralEnabled: boolean;
-    readonly admiralTranscript: readonly AdmiralTranscriptEntry[];
-    readonly admiralLive: AdmiralLiveStream;
-    readonly admiralTone: IdentityTone;
-    readonly signatures: readonly (readonly [string, readonly CommodoreTranscriptEntry[], readonly CommodoreLiveEvent[]])[];
-    readonly result: readonly WorldChatFeedEntry[];
-  } | null>(null);
-  // 함대가 바뀔 때만 비운다.
-  if (cachedFleetRef.current !== lead) {
-    cachedFleetRef.current = lead;
-    commodoreCacheRef.current.clear();
-    groupCacheRef.current.clear();
-    admiralCacheRef.current = null;
-    lastFeedRef.current = null;
-  }
-
-  return useMemo(() => {
-    // 1. 사령관별 (entries, live) 참조 시그니처 수집 — 변경이 전혀 없으면 이전 피드 참조를 그대로 재사용한다.
-    const nextSignatures: Array<readonly [string, readonly CommodoreTranscriptEntry[], readonly CommodoreLiveEvent[]]> = [];
-    for (const actor of actors) {
-      if (actor.role !== "commodore" || !actor.commodoreId) continue;
-      const snap = readCommodore(actor.commodoreId, homeOfCommodore(actor.commodoreId));
-      nextSignatures.push([actor.commodoreId, snap.entries, snap.live]);
-    }
-
-    const admiralTone = admiralSnap.style.tone;
-    const prevFeed = lastFeedRef.current;
-    if (
-      prevFeed
-      && prevFeed.actors === actors
-      && prevFeed.locale === locale
-      && prevFeed.groupTimelines === groupTimelines
-      && prevFeed.admiralEnabled === admiralEnabled
-      && (!admiralEnabled || (
-        prevFeed.admiralTranscript === admiralSnap.transcript
-        && prevFeed.admiralLive === admiralSnap.live
-        && prevFeed.admiralTone === admiralTone
-      ))
-      && prevFeed.signatures.length === nextSignatures.length
-      && prevFeed.signatures.every((sig, idx) => {
-        const cur = nextSignatures[idx]!;
-        return sig[0] === cur[0] && sig[1] === cur[1] && sig[2] === cur[2];
-      })
-    ) {
-      return prevFeed.result;
-    }
-
-    const combined: WorldChatFeedEntry[] = [];
-    const actorsByObjectiveId = new Map<string, WorldActorSpec>();
-    for (const actor of actors) {
-      if (actor.objectiveId) actorsByObjectiveId.set(actor.objectiveId, actor);
-    }
-
-    const commCache = commodoreCacheRef.current;
-    const activeCommIds = new Set<string>();
-    for (const actor of actors) {
-      if (actor.role !== "commodore" || !actor.commodoreId) continue;
-      activeCommIds.add(actor.commodoreId);
-      const snap = readCommodore(actor.commodoreId, homeOfCommodore(actor.commodoreId));
-      const cached = commCache.get(actor.commodoreId);
-      if (
-        cached
-        && cached.actor === actor
-        && cached.entries === snap.entries
-        && cached.live === snap.live
-        && cached.locale === locale
-      ) {
-        combined.push(...cached.projected);
-      } else {
-        const recentEntries = snap.entries.slice(-45);
-        const projected = projectCommodoreEntries(actor, recentEntries, snap.live, locale);
-        commCache.set(actor.commodoreId, {
-          actor,
-          entries: snap.entries,
-          live: snap.live,
-          locale,
-          projected,
-        });
-        combined.push(...projected);
-      }
-    }
-    for (const key of commCache.keys()) {
-      if (!activeCommIds.has(key)) commCache.delete(key);
-    }
-
-    const grpCache = groupCacheRef.current;
-    const activeRootIds = new Set<string>();
-    for (const [rootId, timeline] of groupTimelines.entries()) {
-      const commanderActor = actors.find((a) => a.role === "commander" && a.rootObjectiveId === rootId)
-        ?? actors.find((a) => a.rootObjectiveId === rootId);
-      if (!commanderActor) continue;
-      activeRootIds.add(rootId);
-      const cached = grpCache.get(rootId);
-      if (
-        cached
-        && cached.commander === commanderActor
-        && cached.entries === timeline.entries
-        && cached.locale === locale
-      ) {
-        combined.push(...cached.projected);
-      } else {
-        const recent = timeline.entries.slice(-40);
-        const projected = projectGroupEntries(actorsByObjectiveId, commanderActor, recent, locale);
-        grpCache.set(rootId, {
-          commander: commanderActor,
-          entries: timeline.entries,
-          locale,
-          projected,
-        });
-        combined.push(...projected);
-      }
-    }
-    for (const key of grpCache.keys()) {
-      if (!activeRootIds.has(key)) grpCache.delete(key);
-    }
-
-    if (admiralEnabled) {
-      const cached = admiralCacheRef.current;
-      if (
-        cached
-        && cached.entries === admiralSnap.transcript
-        && cached.live === admiralSnap.live
-        && cached.tone === admiralTone
-        && cached.locale === locale
-      ) {
-        combined.push(...cached.projected);
-      } else {
-        // 입안에서 오간 말은 갑판이 사령관의 말까지 함께 보인다. 여기서는 제독과 사람의 말만 남아 앞뒤가 끊긴다.
-        const recent = admiralSnap.transcript.filter((entry) => !("planId" in entry && entry.planId)).slice(-45);
-        const projected = projectAdmiralEntries(recent, admiralSnap.live, admiralTone, locale);
-        admiralCacheRef.current = {
-          entries: admiralSnap.transcript,
-          live: admiralSnap.live,
-          tone: admiralTone,
-          locale,
-          projected,
-        };
-        combined.push(...projected);
-      }
-    } else {
-      admiralCacheRef.current = null;
-    }
-
-    combined.sort((a, b) => a.at - b.at);
-    const result = combined.length > MAX_GLOBAL_FEED ? combined.slice(-MAX_GLOBAL_FEED) : combined;
-    lastFeedRef.current = {
-      actors,
-      locale,
-      groupTimelines,
-      admiralEnabled,
-      admiralTranscript: admiralSnap.transcript,
-      admiralLive: admiralSnap.live,
-      admiralTone,
-      signatures: nextSignatures,
-      result,
-    };
-    return result;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- commodoreRev가 readCommodore() 스냅샷 변화를 알린다.
-  }, [actors, admiralEnabled, admiralSnap.live, admiralSnap.style.tone, admiralSnap.transcript, commodoreRev, groupTimelines, locale]);
-}
-
-type OriginBoundaryProps = { readonly id: string; readonly language: ConsoleLocale; readonly children: ReactNode };
-
-function WorldLinkBoundary({ port, language, children }: Omit<OriginBoundaryProps, "id"> & { readonly port?: OpenUIOpenPort | undefined }) {
-  const navigation = useMemo<OpenUIOpenPort | undefined>(() => port && ({
-    ...port,
-    open: (target, at) => {
-      if (!port.accepts(target)) return;
-      clearCommandBoardWorldReturn();
-      port.open(target, at);
-      suspendTheWorld();
-    },
-  }), [port]);
-  return <OpenUIPluginBoundary port={navigation} language={language}>{children}</OpenUIPluginBoundary>;
-}
-
-function CommodoreFeedBoundary({ id, ...props }: OriginBoundaryProps) {
-  const port = useCommodoreOpenUIPort(id, undefined, openCommodoreConversation);
-  return <WorldLinkBoundary {...props} port={port} />;
-}
-
-function ObjectiveFeedBoundary({ id, ...props }: OriginBoundaryProps) {
-  const clusters = useGroupClusters();
-  const port = clusters.find((cluster) => cluster.conversation?.objectiveId === id)?.conversation?.openUIOpen;
-  return <WorldLinkBoundary {...props} port={port} />;
-}
-
-function AdmiralFeedBoundary({ id: _id, language, children }: OriginBoundaryProps) {
-  const port = useAdmiralOpenUIPort(language, null);
-  return <WorldLinkBoundary language={language} port={port}>{children}</WorldLinkBoundary>;
-}
+const throughWorld = (port: OpenUIOpenPort): OpenUIOpenPort => ({
+  ...port,
+  open: (target, at) => {
+    if (!port.accepts(target)) return;
+    clearCommandBoardWorldReturn();
+    port.open(target, at);
+    suspendTheWorld();
+  },
+});
 
 /** 혼합 피드는 읽기 전용이다. 열기 포트는 현재 선택이 아니라 원본 대화에서 얻는다. */
 export function renderChatMarkdown(entry: WorldChatFeedEntry, language: ConsoleLocale): ReactNode {
   const origin = entry.openUIOrigin;
   const body = <StreamedMarkdown text={entry.text} streaming={!!entry.streaming} preserveStreamingDom language={language}
     className="markdown-body the-world-chat-md" siteLinks={entry.kind !== "player"} openui={!!origin} />;
-  if (!origin || !/openui/i.test(entry.text)) return body;
-  const Boundary = origin.kind === "commodore"
-    ? CommodoreFeedBoundary
-    : origin.kind === "admiral"
-      ? AdmiralFeedBoundary
-      : ObjectiveFeedBoundary;
-  return <Boundary id={origin.id} language={language}>{body}</Boundary>;
+  if (!origin || !hasOpenUI(entry)) return body;
+  return <FeedOpenUIBoundary origin={origin} language={language} through={throughWorld}>{body}</FeedOpenUIBoundary>;
 }
 
 function WorldCommodoreAsksView({
