@@ -181,6 +181,14 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   const path = location.pathname.replace(/\/+$/, "");
   // 라우트 이동(replace)이 주소의 `?dest=`를 지울 수 있다 — `/objectives`에 정착한 뒤에만 목적지를 주소에 다시 적는다(새로고침 복원용).
   useEffect(() => { if (path === "/objectives") syncMobileDestinationUrl(); }, [path, destination]);
+  // 상세·겹침이 쌓아 둔 history 칸이 걷히면 그 아래 칸의 옛 주소가 드러난다. 화면은 이미 정해졌으니 주소만 지금 목적지로 다시 적는다.
+  useEffect(() => {
+    if (path !== "/objectives") return;
+    let timer = 0;
+    const onPop = () => { window.clearTimeout(timer); timer = window.setTimeout(syncMobileDestinationUrl, 0); };
+    window.addEventListener("popstate", onPop);
+    return () => { window.removeEventListener("popstate", onPop); window.clearTimeout(timer); };
+  }, [path]);
   useLayoutEffect(() => {
     const docEl = document.documentElement;
     const isSettings = path === "/settings";

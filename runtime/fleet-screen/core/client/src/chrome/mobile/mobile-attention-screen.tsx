@@ -252,7 +252,7 @@ export function MobileAttentionScreen({ embedded = false }: { readonly embedded?
         : status === "review" ? "review"
         : status === "waiting" || status === "handoff" ? "awaiting"
         : faceById.get(goal.id) ?? (status === undefined ? "fresh" : "idle");
-      const badge = livePersonHold(goal, "criteria") ? copy.criteria : conversationStateWord(face, t);
+      const badge = livePersonHold(goal, "criteria") ? copy.criteria : goal.archived ? t("mobile.search.state.archived") : conversationStateWord(face, t);
       const date = goal.done ? ` · ${format.format(goal.done.at)}` : "";
       options.push({
         id: `goal:${goal.id}`,
