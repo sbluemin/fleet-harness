@@ -15,7 +15,7 @@ import { useConversationSurface, useTaskforceOrigin } from "../../workbench/clie
 import { useAvatarAccent } from "./avatars/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/commodore/shared/avatars";
 import { taskforceAccent } from "./taskforce/taskforce-accent.js";
-import { ComposerAttachmentTray, ComposerNotice, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
+import { ComposerAttachmentTray, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "../../execution/client/composer-primitives/attachment-surface.js";
 import { ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "../../execution/client/composer-primitives/quote-tray.js";
 import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { composerAttachmentNoticeText, composerT } from "../../execution/client/composer-primitives/messages.js";
@@ -41,7 +41,7 @@ import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { type CommodoreDecisionDock } from "./commodore-person-inbox.js";
 import { CommodoreMentionGlyph } from "./commodore-glyphs.js";
 import { changePastedMember, hasPastedMember, pastedMember, PastedMemberActions, type PastedMember } from "./taskforce/pasted-member.js";
-import { canAppendReferences, CommodoreReferenceInput, EMPTY_REFERENCE_VALUE, outgoingReference, type CommodoreReference, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
+import { canAppendReferences, CommodoreReferenceInput, EMPTY_REFERENCE_VALUE, outgoingReference, type CommodoreReference, type ComposerAudienceSection, type CommodoreReferenceInputHandle, type CommodoreReferenceInputProps } from "./commodore-reference-input.js";
 import { clockTime, nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import {
@@ -615,6 +615,10 @@ export function hasCommodoreComposerDraft(theaterId: string, server: ServerStore
   );
 }
 
+/** 그 입력창에 쓰던 글. 참조 자리에는 표식이 남는다. */
+export const readCommodoreComposerText = (theaterId: string, server: ServerStore | null): string =>
+  draftsBuckets.of(server).drafts.get(theaterId)?.read().text ?? "";
+
 /** 사령관 입력창 초안(본문·첨부·인용) 변경을 구독한다. */
 export function subscribeCommodoreComposerDraft(
   theaterId: string,
@@ -708,6 +712,14 @@ interface CommodoreComposerProps {
    * 트레이는 스스로 `fc-composer-top-tray` 뿌리를 그리고, 보일 것이 없으면 아무것도 그리지 않아 캡슐이 원래 모양 그대로 남는다.
    */
   readonly topSlot?: (references: readonly CommodoreOutgoingReference[], action: ReactNode, pendingName?: string) => { readonly tray: ReactNode; readonly sendTitle: string };
+  /**
+   * 여러 상대 가운데 골라 말하는 화면(전체 채팅). 「+」는 파일 대신 상대 목록을 열고, 그림은 받지 않는다. 받는 머신이 저마다 달라
+   * 올린 그림을 함께 쓸 수 없다. `filesNote`는 그림을 놓았을 때의 안내다.
+   */
+  readonly audience?: { readonly sections: readonly ComposerAudienceSection[]; readonly pick: string; readonly filesNote: string } | undefined;
+  readonly commands?: CommodoreReferenceInputProps["commands"];
+  /** 빈 칸에서 Enter를 눌렀다. 더 월드는 이것으로 말하기를 닫는다. */
+  readonly onEmptyEnter?: (() => void) | undefined;
 }
 
 export const CommodoreComposer = memo(function CommodoreComposer(props: CommodoreComposerProps) {
@@ -721,7 +733,7 @@ export const CommodoreComposer = memo(function CommodoreComposer(props: Commodor
  * 입력창 위 한 줄 안내. 외형·첨부 문구는 SDK(`Execution composer primitives`)가 한 벌로 가진다. 「+」 메뉴의 둘째 행만 사령관의 것
  * (「지휘관 참조」)이다.
  */
-function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, decisionDock, decisionShell = false, placeholder, onFail, onClear, surface: surfaceProp, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions, topSlot }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, decisionDock, decisionShell = false, placeholder, onFail, onClear, surface: surfaceProp, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions, topSlot, audience, commands, onEmptyEnter }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
   const origin = useTaskforceOrigin();
   const isTaskforce = surfaceProp === "taskforce" || allowedCommodoreIds !== undefined;
   const storageKey = draftKey ?? theaterId;
@@ -840,6 +852,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   };
   const addFiles = (files: readonly File[]) => {
     if (!usable || draft.read().sending || clear.busy) return;
+    if (audience) { setBudgetNotice(audience.filesNote); return; }
     setBudgetNotice(null);
     draft.attachments.add(files, (file) => file.name.trim().length > 0 ? file.name : ct("composer.attach.pasted"));
   };
@@ -1010,7 +1023,9 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
           return source && <ScreenshotTabAction key={item.key} itemKey={item.key} draft={draft} theaterId={theaterId} source={source} t={t} />;
         }}
       />
-      <ComposerAttachmentMenu id={`commodore-composer-menu-${storageKey}`} t={t} ct={ct} disabled={!usable || sending || clear.busy} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />
+      {audience ? <div className="objectives-commodore-composer-plus-root">
+        <ComposerPlusButton aria-label={audience.pick} title={audience.pick} disabled={!usable || sending} onClick={() => inputRef.current?.openReferences()} />
+      </div> : <ComposerAttachmentMenu id={`commodore-composer-menu-${storageKey}`} t={t} ct={ct} disabled={!usable || sending || clear.busy} fileRef={fileRef} inputRef={inputRef} addFiles={addFiles} />}
       {/* 본문 속 지휘관 참조('@')를 품는 입력 — 높이는 CSS 가 내용만큼 자라게 하고(max-height 에서 멈춤), 맞춤법 밑줄은 채팅·새 세션
           입력처럼 끈다. 한글 조합 중 Enter 는 보내지 않는다(조합 상태는 이 컴포저도 따로 센다). */}
       <CommodoreReferenceInput
@@ -1020,6 +1035,8 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         theaterId={theaterId}
         surface={isTaskforce ? "taskforce" : "commodore"}
         {...(allowedCommodoreIds ? { allowedCommodoreIds } : {})}
+        {...(audience ? { audience: audience.sections } : {})}
+        {...(commands ? { commands } : {})}
         className="fc-composer-input objectives-commodore-composer-input"
         value={value}
         disabled={clear.busy || (sending && !delivery)}
@@ -1037,7 +1054,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         } : undefined}
         onFiles={addFiles}
         isFile={isComposerAttachmentCandidate}
-        onAttachImage={() => fileRef.current?.click()}
+        {...(audience ? {} : { onAttachImage: () => fileRef.current?.click() })}
         {...(!isTaskforce ? { onAttachQuote: attachQuoteFromClipboard } : {})}
         {...(!isTaskforce ? { onPickSlashClear: () => clear.arm() } : {})}
         onSettingError={onFail}
@@ -1051,7 +1068,9 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
           if (isClear && !clearKey.down(event)) return;
           if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || isPhoneTouchEnterNewline()) return;
           event.preventDefault();
-          if (!event.repeat) send();
+          if (event.repeat) return;
+          if (onEmptyEnter && !draft.read().text.trim()) { onEmptyEnter(); return; }
+          send();
         }}
         onKeyUp={clearKey.up}
         onBlur={() => { clearKey.up(); clear.disarm(); }}

@@ -1,0 +1,27 @@
+/* 전체 채팅. 대화의 모양은 태스크포스 대화와 그룹 대화의 것이고, 여기에는 이 화면에만 있는 것만 둔다. */
+.fleet-feed-note { min-width: 0; }
+.fleet-feed-note.is-warn, .fleet-feed-note.is-warn .group-chat-line-excerpt { color: var(--warn-ink); }
+.fleet-feed-foot { border-top: 0; }
+.fleet-feed-notice { margin: 0 0 var(--space-2); }
+
+/* 볼 것 고르기. 세로 줄의 카드와 더 월드의 팝오버가 함께 쓴다. */
+.fleet-feed-picker { display: grid; gap: var(--space-3); min-width: 0; }
+.fleet-feed-picker-title { margin: 0; padding: 0 var(--space-2) var(--space-1); color: var(--text-secondary); font-size: var(--t-sm); }
+.fleet-feed-pick {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; min-height: 32px; padding: 0 var(--space-2);
+  border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-secondary); font: inherit; font-size: var(--t-md); text-align: left; cursor: pointer;
+}
+.fleet-feed-pick[aria-checked="true"] { color: var(--text-primary); }
+.fleet-feed-pick:hover { background: var(--wash-hover); }
+.fleet-feed-pick:focus-visible { box-shadow: var(--focus-face); outline: none; }
+.fleet-feed-pick svg { flex: none; width: 14px; height: 14px; }
+.fleet-feed-find { display: flex; align-items: center; gap: var(--space-2); height: 34px; padding: 0 var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); color: var(--text-tertiary); }
+.fleet-feed-find:focus-within { border-color: var(--hairline-strong); }
+.fleet-feed-find svg { flex: none; width: 14px; height: 14px; }
+.fleet-feed-find input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text-primary); font: inherit; font-size: var(--t-md); outline: none; }
+.fleet-feed-find input::-webkit-search-cancel-button { appearance: none; }
+.fleet-feed-activity { padding: var(--space-3); }
+@media (forced-colors: active) { .fleet-feed-pick:focus-visible { outline: 2px solid Highlight; } }
+
+/* 질문 카드의 답하기. 폰의 큰 누름 자리는 이 화면에 맞지 않는다. */
+.fleet-feed .commodore-ask-action { min-width: 0; min-height: 32px; font-size: var(--t-sm); }

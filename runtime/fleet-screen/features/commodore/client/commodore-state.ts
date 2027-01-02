@@ -5,7 +5,7 @@ import { createAskDraft, type AskDraft } from "./ask-draft.js";
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 import { apiOfServer } from "../../../core/client/src/integration/http-capabilities.js";
 import { getServerConsoleState, subscribeServerConsoleState } from "../../../core/client/src/integration/store.js";
-import { getFleetLead, onEveryMachine, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
+import { getFleetLead, getFleetMachines, onEveryMachine, useFleetLead } from "../../../core/client/src/runtime/fleet.js";
 import { useMachine } from "../../../core/client/src/runtime/machine-scope.js";
 import type { SendReceipt } from "@fleet-console/protocol/features/execution/shared/send-receipt";
 import type { MessageDelivery } from "../../execution/client/composer-primitives/message-delivery.js";
@@ -140,6 +140,8 @@ const TRANSCRIPT_PAGE = 200;
 const MAX_HELD_ENTRIES = 2_000;
 /** 기록 본문(`entries`·`live`)을 동시에 메모리에 유지할 사령관 LRU 상한 — 초과 시 `view`(사이드바 배지·알림·질문)는 남기고 기록 본문만 비운다. */
 const MAX_CACHED_TRANSCRIPTS = 8;
+/** 모두의 기록을 함께 보는 화면을 떠난 뒤 상한으로 되돌릴 때까지의 시간. 그사이 연 1:1 대화가 먼저 자기 기록을 챙긴다. */
+const TRANSCRIPT_HOLD_GRACE_MS = 3_000;
 
 interface CommodoreStateBucket {
   /** 소유 UUID → 그 사령관의 화면 상태. */
@@ -256,12 +258,52 @@ function removeFromTranscriptLru(bucket: CommodoreStateBucket, commodoreId: stri
   if (index >= 0) bucket.loadedTranscriptLru.splice(index, 1);
 }
 
+/** 모두의 기록을 함께 보는 화면의 수. 하나라도 있으면 기록을 회수하지 않는다. */
+let transcriptHolds = 0;
+let transcriptTrim: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 전체 채팅처럼 모두의 기록을 함께 보는 동안만 상한 없이 들고 있게 한다. 돌려준 함수를 부르고 잠시 뒤 평소의 상한으로 돌아간다.
+ * 상한을 모두에게 올리지 않는 까닭은 그 화면을 열지 않는 사람이 메모리를 더 쓰지 않게 하려는 것이다.
+ */
+export function holdCommodoreTranscripts(): () => void {
+  transcriptHolds += 1;
+  if (transcriptTrim !== null) { clearTimeout(transcriptTrim); transcriptTrim = null; }
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    transcriptHolds -= 1;
+    if (transcriptHolds > 0) return;
+    transcriptTrim = setTimeout(() => {
+      transcriptTrim = null;
+      for (const server of getFleetMachines()) {
+        const bucket = buckets.of(server);
+        if (bucket.loadedTranscriptLru.length <= MAX_CACHED_TRANSCRIPTS) continue;
+        trimCommodoreTranscripts(bucket);
+        emitBucket(bucket);
+      }
+    }, TRANSCRIPT_HOLD_GRACE_MS);
+  };
+}
+
+/** 이미 읽어 둔 기록을 다시 펼쳤다. 회수할 때 가장 나중 차례가 된다. */
+export function keepCommodoreTranscript(commodoreId: string, server: ServerStore | null): void {
+  const bucket = buckets.of(server);
+  if (bucket.loadedTranscriptLru.includes(commodoreId)) touchCommodoreTranscript(bucket, commodoreId);
+}
+
 function touchCommodoreTranscript(bucket: CommodoreStateBucket, commodoreId: string): void {
   removeFromTranscriptLru(bucket, commodoreId);
   bucket.loadedTranscriptLru.push(commodoreId);
+  if (transcriptHolds === 0) trimCommodoreTranscripts(bucket);
+}
+
+function trimCommodoreTranscripts(bucket: CommodoreStateBucket): void {
+  const newest = bucket.loadedTranscriptLru.at(-1);
   while (bucket.loadedTranscriptLru.length > MAX_CACHED_TRANSCRIPTS) {
     const oldest = bucket.loadedTranscriptLru.shift();
-    if (!oldest || oldest === commodoreId) continue;
+    if (!oldest || oldest === newest) continue;
     const current = bucket.theaters.get(oldest);
     if (!current || (!current.transcriptLoaded && current.entries.length === 0 && current.live.length === 0)) continue;
     // 사이드바 배지·알림·질문이 읽는 `view`·`clearedThrough`·`clearedAt`는 그대로 두고 무거운 기록 본문만 회수한다.
