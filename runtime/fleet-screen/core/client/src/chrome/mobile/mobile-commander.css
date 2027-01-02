@@ -297,12 +297,11 @@
   font-size: var(--m-fs-caption);
 }
 
-.mobile-commander-sheet .side-bar-cluster-row-gauge {
-  background: var(--m-hairline-strong);
-}
-
-.mobile-commander-sheet .side-bar-cluster-row-gauge > span {
-  background: var(--m-text-muted);
+.mobile-commander-sheet .side-bar-cluster-row-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .mobile-commander-sheet .side-bar-cluster-row-gauge.is-complete > span {

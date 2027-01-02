@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
+import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
+import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { messageCommodore, removeCommodoreRoutine, toggleCommodoreRoutine, useCommodoreView, useCommodoreOnline } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
@@ -65,6 +67,7 @@ export function SharedRoutinesPanel({
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   const selected = routines.find((routine) => routine.id === menu?.id);
   const isOpen = Boolean(menu && selected);
+  const isMobile = useViewMode().effective === "mobile";
   const cancelPress = () => { if (press.current) clearTimeout(press.current.timer); press.current = null; };
   const close = () => {
     const trigger = menu?.trigger;
@@ -75,6 +78,7 @@ export function SharedRoutinesPanel({
       trigger.focus({ preventScroll: true });
     }
   };
+  useMobileOverlayBack(isMobile && isOpen, close, false);
   const open = (routine: CommodoreRoutine, trigger: HTMLElement, x: number, y: number, anchored = false) => { cancelPress(); setArmed(false); setMenu({ id: routine.id, trigger, x, y, anchored }); };
   const toggleMenu = (routine: CommodoreRoutine, trigger: HTMLElement) => {
     if (menu?.id === routine.id) { close(); return; }

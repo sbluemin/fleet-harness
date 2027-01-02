@@ -12,13 +12,14 @@ import { MachineScope, useMachine } from "../../runtime/machine-scope.js";
 import { useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { MobileCommandBoard } from "../../../../../features/flow/client/command-board.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
+import { pushBackLayer } from "./mobile-back.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MOBILE_MOTION_MS, isMobileReducedMotion, spawnFrozenExitGhost } from "./mobile-motion.js";
 import { MobilePluginScreen } from "./mobile-plugin-screen.js";
 import { MobileSessionView } from "./mobile-session-view.js";
 import { MobileTabPager, type PrimaryTabIndex } from "./mobile-tab-pager.js";
 import { MobileMoreSplitRail, MobileTools } from "./mobile-tools.js";
-import { getMobileDestination, setMobileDestination, setMobileMoreSelection, useMobileDestination, type MobileDestination } from "./mobile-store.js";
+import { consumeMobileReturnDestination, getMobileDestination, setMobileDestination, setMobileMoreSelection, useMobileDestination, type MobileDestination } from "./mobile-store.js";
 import { openMobileConversation, openMobileDrawer, openMobileHome } from "./mobile-shortcut-sheet.js";
 import { useConsoleState, useConsoleStateOf } from "../../hooks/use-store.js";
 import { MobileArchiveScreen } from "./mobile-archive-screen.js";
@@ -31,6 +32,7 @@ import { MobileFoldList, MobileFoldWidth } from "./mobile-fold-list.js";
 import { openBoardObjective, openMobileHomeCommodore, useMobileFirstPaintSignal, useMobileHasOtherConsoles } from "./mobile-consoles.js";
 import { ConversationConnection, FleetAvatarClaims, useConversationPlace, useFleetCommodores, type ConversationOwner } from "./mobile-fleet.js";
 import { readMobileCommodoreId, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
+import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { openTaskforce } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
@@ -569,13 +571,28 @@ function ConversationPublisher({ objectiveRecord }: { readonly objectiveRecord: 
  */
 function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: string | null }) {
   const t = useT();
+  const handleBack = () => {
+    const returnTo = consumeMobileReturnDestination();
+    if (commodoreId) {
+      openCommodoreMobile("sessions", commodoreId, true);
+      return;
+    }
+    if (returnTo) {
+      setMobileDestination(returnTo);
+      return;
+    }
+    openMobileHome();
+  };
+  const backRef = useRef(handleBack);
+  backRef.current = handleBack;
   useClaimMobileBar({
     variant: "centered",
     title: t("commandBoard.title"),
     leading: "back",
     round: true,
-    onBack: () => setMobileDestination({ kind: "home" }),
+    onBack: handleBack,
   });
+  useEffect(() => pushBackLayer(() => backRef.current()), []);
   return (
     <MobileCommandBoard
       initialCommodoreId={commodoreId}

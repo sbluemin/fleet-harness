@@ -6,6 +6,7 @@ import { useMobileCommodoreSelection } from "../../../../../features/commodore/c
 import { forgetReportedMobileChrome, forgetReportedMobileEdge, reportMobileEdge } from "../../integration/mobile-appearance-store.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { FleetAvatarScope } from "../../integration/fleet-read.js";
+import { selectNestedBody } from "../../integration/store.js";
 import type { ConsoleState } from "../../integration/types.js";
 import { useOptionalScreenSlots, useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { useRailEntries } from "../pane/pane-registry.js";
@@ -208,6 +209,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     }
     const objectiveId = readMobileObjectiveId();
     if (objectiveId !== null) {
+      if (state.nestedBodySelection[objectiveId]) { selectNestedBody(objectiveId, null); return true; }
       closeMobileObjective();
       return true;
     }

@@ -150,9 +150,16 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
   useEffect(() => (planning ? pushBackLayer(() => setPlanning(false)) : undefined), [planning]);
 
   const openPlanningDeck = useCallback(() => {
-    if (!snap.state?.planning) void enterAdmiralPlanning();
     setPlanning(true);
-  }, [snap.state?.planning]);
+  }, []);
+
+  const triggerPlanning = useCallback(() => {
+    if (snap.state?.planning || snap.planWaitingSince !== null) {
+      setPlanning(true);
+      return;
+    }
+    void enterAdmiralPlanning();
+  }, [snap.planWaitingSince, snap.state?.planning]);
 
   const navigation = useMemo<AdmiralNavigationOverrides>(() => ({
     createFirstCommodore: {
@@ -189,13 +196,13 @@ export function MobileAdmiralScreen({ active }: { readonly active: boolean }) {
       label: `${t("admiral.name")} · ${admiralStatusText(snap, t)}`,
       avatar: <AdmiralAvatar state={star} size={72} decorative />,
       compactLandscape: true,
-      onPress: openPlanningDeck,
+      onPress: triggerPlanning,
     },
     actions: planning ? [] : [{
       id: "admiral-plan",
       label: planActionLabel,
       icon: <MobileIcon name="spark" />,
-      run: openPlanningDeck,
+      run: triggerPlanning,
     }],
   } : null);
 

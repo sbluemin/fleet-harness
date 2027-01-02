@@ -9,6 +9,8 @@ import type { MobileBarMenuItem, PaneContext } from "../../workbench/shared/pane
 import type { RailEntryAttentionItem, RailEntryFinishedItem } from "../../workbench/shared/rail.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
+import { useMobileOverlayBack } from "../../settings/client/mobile-overlay-back.js";
+import { focusAdmiralAsk } from "../../admiral/client/admiral-state.js";
 
 import { MAX_CONTEXT, unseenRecords, type Decision, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
@@ -20,7 +22,7 @@ import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
 import { resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import { groupSharedFolderEntries, sharedFolderPreviewable } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
-import { setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
 import { findServer } from "../../../core/client/src/runtime/fleet.js";
 import { MachineScope, useMachine } from "../../../core/client/src/runtime/machine-scope.js";
@@ -199,7 +201,19 @@ export function decisionAttentionItems(commodoreId: string | null, locale: Conso
   if (turns.length === 0) return NO_ITEMS;
   const t = getT(locale, true);
   return turns.map((item) => item.kind === "ask"
-    ? { id: item.key, title: item.ask.questions[0]?.text ?? item.ask.reason, reason: t("objectives.ask.title"), open: () => openCommodoreMobile("log", commodoreId) }
+    ? {
+      id: item.key,
+      title: item.ask.questions[0]?.text ?? item.ask.reason,
+      reason: t("objectives.ask.title"),
+      open: item.ask.admiralDelegationId
+        ? () => {
+          const delegationId = item.ask.admiralDelegationId!;
+          setMobileReturnDestination(null);
+          setMobileDestination({ kind: "admiral" });
+          focusAdmiralAsk(delegationId, item.ask.id);
+        }
+        : () => openCommodoreMobile("log", commodoreId),
+    }
     : { id: item.key, clusterId: item.objective.id, title: item.objective.title, reason: t("objectives.autonomy.note.handed"), open: () => openObjectiveOnPhone(item.objective.id, item.objective.theaterId, server) });
 }
 
@@ -437,6 +451,9 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const title = objective?.title ?? t("objectives.panel.title");
   const [sheet, setSheet] = useState(false);
   const [extendSheet, setExtendSheet] = useState(false);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [extendDraft, setExtendDraft] = useState("");
+  useEffect(() => { setMessageDraft(""); setExtendDraft(""); }, [objectiveId]);
   // 단독 목표 화면의 구역. null이면 프로필(행 목록)이고, 고르면 그 구역 본문이다. 대화 정보 화면은 호스트가 구역을 고른다.
   const [section, setSection] = useState<DetailTab | null>(null);
   const [followupSheet, setFollowupSheet] = useState(false);
@@ -560,8 +577,8 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     if (embedded) patchOwnerView(objective.commodoreId, () => ({ detailTab: next }), machine);
     else setSection(next);
   };
-  // 동작 줄도 같다 — 모두 흐리면 줄을 세우지 않아 첫 시선이 누를 수 없는 단추에 가지 않게 한다.
-  const embeddedActions = embedded ? personActions(actions) : [];
+  // 대화 입력창에 보내기와 중단이 이미 있으므로 상세 맨 위 줄에서는 빼고 검토·범위 동작만 남긴다.
+  const embeddedActions = embedded ? personActions(actions).filter((item) => item.id !== "message" && item.id !== "stop") : [];
   const rowActions = embeddedActions.some((item) => !item.disabled) ? embeddedActions : [];
   const rows = readObjectiveMobileRowValues(objective.id, locale);
   const commodoreName = objective.commodoreId ? (commodoreAliasOf(objective.commodoreId, machine) || t("objectives.actor.commodore")) : null;
@@ -572,8 +589,8 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const overlays = (
     <>
       {followupSheet && followupCount > 0 ? <FollowupSheet objective={objective} finish={actions.finish} t={t} language={language} onClose={() => setFollowupSheet(false)} /> : null}
-      {extendSheet ? <ExtendSheet t={t} objectiveId={objective.id} language={language} say={say} onClose={() => setExtendSheet(false)} /> : null}
-      {sheet ? <MessageSheet t={t} objectiveId={objective.id} recipients={actions.recipients} language={language} say={say} onClose={() => setSheet(false)} /> : null}
+      {extendSheet ? <ExtendSheet t={t} objectiveId={objective.id} language={language} say={say} draft={extendDraft} onDraftChange={setExtendDraft} onClose={() => setExtendSheet(false)} /> : null}
+      {sheet ? <MessageSheet t={t} objectiveId={objective.id} recipients={actions.recipients} language={language} say={say} draft={messageDraft} onDraftChange={setMessageDraft} onClose={() => setSheet(false)} /> : null}
       <PopupPortal open={toast !== null} mode="passive">
         {toast ? <div key={toast.at} className="objectives-m-toast" role="status">{toast.text}</div> : null}
       </PopupPortal>
@@ -1508,6 +1525,7 @@ function BottomSheet({ sheet, t, title, busy, focusOnOpen, children, foot }: { r
   const layerId = usePopupLayerId();
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (focusOnOpen) dialogRef.current?.focus({ preventScroll: true }); }, [focusOnOpen]);
+  useMobileOverlayBack(!sheet.closing, sheet.close);
   usePopupDismiss({
     open: !sheet.closing,
     layerId,
@@ -1563,15 +1581,18 @@ const HOW_KEYS: Readonly<Record<string, ObjectiveMessageKey>> = {
  * 「범위 넓히기」 하단 시트 — 한마디(필수)를 받아 `/objective/extend`로 보낸다. 보드 띠의 범위 넓히기와 같은 길이라, 사령관이 넘긴 검토면
  * 그 넘김이 「사람이 답함」으로 끝나고 새 계획 회차가 열린다. 실패하면 시트가 열린 채 사유를 말하고 글은 남는다.
  */
-function ExtendSheet({ t, objectiveId, language, say, onClose }: {
+function ExtendSheet({ t, objectiveId, language, say, draft, onDraftChange, onClose }: {
   readonly t: T;
   readonly objectiveId: string;
   readonly language: ConsoleLocale;
   readonly say: (text: string) => void;
+  readonly draft: string;
+  readonly onDraftChange: (value: string) => void;
   readonly onClose: () => void;
 }) {
   const machine = useMachine();
-  const [text, setText] = useState("");
+  const text = draft;
+  const setText = onDraftChange;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sheet = useBottomSheet(onClose);
@@ -1583,6 +1604,7 @@ function ExtendSheet({ t, objectiveId, language, say, onClose }: {
     setError(null);
     try {
       await post(machine, "/objective/extend", { objectiveId, context: text.trim(), language });
+      setText("");
       say(t("objectives.mobile.extend.sent"));
       sheet.close();
     } catch (failure) {
@@ -1615,17 +1637,20 @@ function ExtendSheet({ t, objectiveId, language, say, onClose }: {
  * 「메시지」 하단 시트 — 받는 사람 칩 줄 + 여러 줄 입력칸 + 「보내기」. 보드 띠의 메시지와 같은 `/commander/message`다.
  * 허용 요청을 기다리는 받는 이는 호스트가 거절하므로 보내기를 잠그고 그 사정을 한 줄로 보인다.
  */
-function MessageSheet({ t, objectiveId, recipients, language, say, onClose }: {
+function MessageSheet({ t, objectiveId, recipients, language, say, draft, onDraftChange, onClose }: {
   readonly t: T;
   readonly objectiveId: string;
   readonly recipients: readonly Recipient[];
   readonly language: ConsoleLocale;
   readonly say: (text: string) => void;
+  readonly draft: string;
+  readonly onDraftChange: (value: string) => void;
   readonly onClose: () => void;
 }) {
   const machine = useMachine();
   const [to, setTo] = useState(recipients[0]?.id ?? "");
-  const [text, setText] = useState("");
+  const text = draft;
+  const setText = onDraftChange;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sheet = useBottomSheet(onClose);
@@ -1641,6 +1666,7 @@ function MessageSheet({ t, objectiveId, recipients, language, say, onClose }: {
     setError(null);
     try {
       await post(machine, "/commander/message", { objectiveId, memberId: recipient.id === objectiveId ? null : recipient.id, text: text.trim(), language });
+      setText("");
       say(t("objectives.message.sent", { role: recipient.role }));
       sheet.close();
     } catch (failure) {

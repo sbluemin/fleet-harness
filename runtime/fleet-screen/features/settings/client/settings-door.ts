@@ -93,9 +93,17 @@ export function setSettingsModalSection(section: string): void {
  */
 export function openSettingsSurface(section?: string, options?: SettingsSurfaceOptions): void {
   if (getViewModeSnapshot().effective === "mobile") {
-    setMobileSettingsReturn(`${window.location.pathname}${window.location.search}`);
+    const base = getConsoleRouteBase();
+    const rawPath = window.location.pathname;
+    const stripped = (base && rawPath.startsWith(base) ? rawPath.slice(base.length) : rawPath).replace(/\/+$/, "");
     const search = section ? `?section=${encodeURIComponent(section)}` : "";
-    navigateConsoleRoute(`/settings`, search);
+    if (stripped === "/settings") {
+      if (window.location.search === search) return;
+      navigateConsoleRoute("/settings", search, true);
+      return;
+    }
+    setMobileSettingsReturn(window.location.search);
+    navigateConsoleRoute("/settings", search);
     return;
   }
   if (options === undefined) {

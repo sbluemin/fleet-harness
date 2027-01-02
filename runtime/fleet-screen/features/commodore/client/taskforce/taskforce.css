@@ -761,7 +761,9 @@
 }
 .taskforce-mobile-screen .taskforce-conversation { flex: 1; height: auto; padding-top: 0; }
 /* MobileSheet는 .console-area-popup-root로 포털되므로 공개 호스트 속성(data-host-surface="mobile-sheet")으로 여백을 맞춘다. */
-[data-host-surface="mobile-sheet"] .taskforce-member-remove { visibility: visible; }
+[data-host-surface="mobile-sheet"] .taskforce-member { min-width: 0; gap: 6px; padding-right: 0; }
+[data-host-surface="mobile-sheet"] .taskforce-member-chat { font-size: var(--t-xs); white-space: nowrap; }
+[data-host-surface="mobile-sheet"] .taskforce-member-remove { visibility: visible; flex: none; white-space: nowrap; }
 /* 시트 안 탭 — 「확인 필요」의 거르기 칩과 같은 알약이다. 좌우 여백은 시트 본문이 맡는다. */
 .taskforce-sheet-cards { display: flex; flex: none; gap: 6px; padding-bottom: 6px; }
 .taskforce-sheet-cards button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--m-hairline); border-radius: var(--radius-pill); background: transparent; color: var(--m-text-muted); font: inherit; font-size: var(--m-fs-caption); font-weight: var(--weight-medium); --pr-r: var(--radius-pill); }
